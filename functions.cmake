@@ -1,3 +1,16 @@
+# ==============================================================================
+# Plik: functions.cmake
+# Opis: Zbiór pomocniczych funkcji CMake do post-build, raportów i wgrywania firmware'u.
+#
+# W prostych słowach:
+# Zamiast powtarzać te same długie komendy w każdym pliku CMake, tutaj zebrano
+# gotowe „przepisy” m.in. na formatowanie kodu, tworzenie plików `.hex` i `.elf`,
+# sprawdzanie rozmiaru programu w pamięci Flash/RAM, generowanie listingu asemblera
+# oraz wgrywanie gotowego programu na płytkę przez ST-Link lub J-Link.
+# ==============================================================================
+
+# Dodaje cel `<NAME>.format` uruchamiający `clang-format` na liście plików źródłowych.
+# W prostych słowach: jednym poleceniem poprawia wcięcia i styl w podanych plikach.
 function(target_format_sources TARGET SOURCES)
     if(CLANG_FORMAT)
         add_custom_target(${NAME}.format
@@ -13,6 +26,8 @@ function(target_format_sources TARGET SOURCES)
     endif()
 endfunction(target_format_sources)
 
+# Tworzy cel `<TARGET>.hex` konwertujący wynik linkowania na format Intel HEX.
+# W prostych słowach: format `.hex` jest rozumiany przez większość programatorów.
 function(target_generate_hex TARGET)
     set (EXEC_OBJ ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${TARGET})
     set (HEX_OBJ ${EXEC_OBJ}.hex)
@@ -27,6 +42,8 @@ function(target_generate_hex TARGET)
     add_custom_target (${TARGET}.hex ALL DEPENDS ${HEX_OBJ})
 endfunction(target_generate_hex)
 
+# Tworzy raport zużycia pamięci (`.size`) za pomocą `arm-none-eabi-size` oraz plik mapy `.map`.
+# W prostych słowach: pozwala szybko sprawdzić, czy program mieści się w Flashu i RAM-ie.
 function(target_memory_report TARGET)
     get_property(binary TARGET ${TARGET} PROPERTY RUNTIME_OUTPUT_NAME)
 
@@ -39,6 +56,8 @@ function(target_memory_report TARGET)
     set_property(TARGET ${NAME} APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-Map=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${NAME}.map")
 endfunction(target_memory_report)
 
+# Generuje listing asemblerowy z przeplatanym kodem źródłowym (`.lss`) w `REPORTS_PATH`.
+# W prostych słowach: przydaje się do zaawansowanej analizy, jakie instrukcje wygenerował kompilator.
 function(target_asm_listing TARGET)
     get_property(binary TARGET ${TARGET} PROPERTY RUNTIME_OUTPUT_NAME)
 
@@ -49,6 +68,7 @@ function(target_asm_listing TARGET)
             )
 endfunction(target_asm_listing)
 
+# Tworzy cel `<TARGET>.elf` kopiujący wynik linkowania z jawnym rozszerzeniem `.elf`.
 function(target_generate_elf TARGET)
     set (EXEC_OBJ ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${TARGET})
     set (ELF_OBJ ${EXEC_OBJ}.elf)
@@ -90,6 +110,8 @@ endfunction(target_generate_elf)
 #    endif()
 #endfunction()
 
+# Generuje skrypt flashowania z `jlink/flash.jlink.template` i rejestruje cel `<TARGET>.flash_jlink`.
+# W prostych słowach: automatyzuje wgrywanie programu przy użyciu programatora SEGGER J-Link.
 function(target_jlink_flash TARGET BASE_ADDRESS)
     set(COMMAND_FILE ${CMAKE_BINARY_DIR}/jlink/${TARGET}.flash.jlink)
 
@@ -125,6 +147,8 @@ function(target_jlink_flash TARGET BASE_ADDRESS)
 
 endfunction(target_jlink_flash)
 
+# Rejestruje cel `<TARGET>.flash_stlink` uruchamiający OpenOCD + ST-Link z weryfikacją i resetem.
+# W prostych słowach: pozwala wgrać program na bolid komendą `cmake --build build --target MKV.flash_stlink`.
 function(target_stlink_flash TARGET)
     add_custom_target(${TARGET}.flash_stlink
             openocd 
@@ -135,6 +159,7 @@ function(target_stlink_flash TARGET)
             WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
 endfunction(target_stlink_flash)
 
+# Uwaga: druga, zduplikowana definicja `target_generate_elf` (historyczna pozostałość w pliku).
 function(target_generate_elf TARGET)
     set (EXEC_OBJ ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${TARGET})
     set (ELF_OBJ ${EXEC_OBJ}.elf)

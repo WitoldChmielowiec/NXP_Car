@@ -1,3 +1,12 @@
+# ==============================================================================
+# Plik: halina/core.cmake
+# Opis: Starszy (historyczny, nieużywany) plik definicji biblioteki `halina`.
+#
+# W prostych słowach:
+# Ten plik został po poprzedniej konfiguracji CMake — dziś główny projekt korzysta
+# z `halina/CMakeLists.txt`. Uwaga: zawiera też literówkę `mftgsl` zamiast `msftgsl`.
+# ==============================================================================
+
 add_library(halina STATIC ${CMAKE_CURRENT_LIST_DIR}/core.cpp)
 target_include_directories(halina PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(halina mftgsl)

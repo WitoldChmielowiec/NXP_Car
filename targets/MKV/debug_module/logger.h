@@ -153,6 +153,32 @@
  * [Optional] ($CHANNEL)_LOG_CHANNEL_LEVEL (($CHANNEL)_LOG_CHANNEL_LEVEL)
  *
  */
+/**
+ * @file logger.h
+ * @brief System logowania diagnostycznego oparty na makrach preprocesora (kanały, podkanały, poziomy syslog).
+ *
+ * Moduł udostępnia makra `log_emergency(...)` .. `log_debug(...)` oraz asercje `HAL_ASSERT`.
+ * Większość filtrowania (włączanie/wyłączanie kanałów, podkanałów i poziomów szczegółowości)
+ * odbywa się już na etapie kompilacji przy użyciu zaawansowanych sztuczek preprocesora C,
+ * dzięki czemu wyłączone logi nie generują żadnego kodu ani narzutu w pamięci mikrokontrolera.
+ *
+ * Konfiguracja kanałów dla projektu znajduje się w pliku `logger_config.h`.
+ *
+ * @note Poniższy oryginalny opis w języku angielskim wymienia poziomy 1..8, natomiast
+ *       faktyczne definicje `LOG_LEVEL_EMERGENCY`..`LOG_LEVEL_DEBUG` mają wartości `0..7`
+ *       (zgodnie ze standardem syslog).
+ *
+ * @warning Makro `#undef LOG_LEVEL` i `#define LOG_LEVEL LOG_LEVEL_DEBUG` nadpisuje ewentualną
+ *          wartość `LOG_LEVEL` zdefiniowaną przed dołączeniem tego nagłówka. Ponadto blok
+ *          `#if 1 == LOG_ENABLE` został zakomentowany, więc sterowanie aktywnością odbywa się
+ *          przez warunki kanałów i makro `HALI_LOG_ENABLED`.
+ *
+ * W prostych słowach:
+ * To nasz „czarny rejestrator” / system komunikatów diagnostycznych. Pozwala w dowolnym pliku
+ * pisać np. `log_info("Predkosc: %d", v)` i przypisać plik do kanału (np. `MOTOR`, `CAMERA`),
+ * a potem łatwo włączać lub wyłączać logi z konkretnych modułów autka już podczas kompilacji.
+ */
+
 #ifndef LOG_H_
 #define LOG_H_
 
@@ -165,7 +191,23 @@ extern "C" {
 
 #include "logger_config.h"
 
+/**
+ * @brief Typ funkcji dostarczającej aktualny znacznik czasu (timestamp) dla wpisów logów.
+ * @return Aktualny czas (np. w milisekundach od startu systemu).
+ *
+ * W prostych słowach:
+ * Wskazuje funkcję-zegarek, z której logger bierze czas do wpisania na początku każdej linii logu.
+ */
 typedef uint32_t (*log_timeWrapper)(void);
+
+/**
+ * @brief Typ funkcji wyjściowej wysyłającej pojedynczy znak komunikatu logu.
+ * @param c       Znak do wysłania.
+ * @param context Opcjonalny kontekst przekazywany z `fctprintf`/`vfctprintf` (tutaj `NULL`).
+ *
+ * W prostych słowach:
+ * Wskazuje funkcję odpowiedzialną za faktyczne wysłanie literki logu (np. przez UART).
+ */
 typedef void (*log_writeWrapper)(char c, void* const context);
 
 #undef LOG_LEVEL
@@ -194,7 +236,7 @@ typedef void (*log_writeWrapper)(char c, void* const context);
 #endif                              // #ifndef LOG_LEVEL
 
 
-// Definitions of valid log levels (according to syslog)
+// Definicje poziomów ważności logów zgodne ze standardem syslog (0 = najbardziej krytyczny, 7 = debug).
 #define LOG_LEVEL_EMERGENCY 0
 #define LOG_LEVEL_ALERT 1
 #define LOG_LEVEL_CRITICAL 2
@@ -204,8 +246,8 @@ typedef void (*log_writeWrapper)(char c, void* const context);
 #define LOG_LEVEL_INFO 6
 #define LOG_LEVEL_DEBUG 7
 
-// The usage of the macros below is similar to csdio's printf function:
-// The first argument is the format string, the latter arguments should be variables that will be substituted in the format string
+// Makra wygodnego logowania działające analogicznie do printf():
+// Pierwszy argument to tekst formatujący, kolejne to podstawiane wartości.
 #define log_emergency(...) LOG(LOG_LEVEL_EMERGENCY, __VA_ARGS__)
 #define log_alert(...) LOG(LOG_LEVEL_ALERT, __VA_ARGS__)
 #define log_critical(...) LOG(LOG_LEVEL_CRITICAL, __VA_ARGS__)
@@ -215,15 +257,42 @@ typedef void (*log_writeWrapper)(char c, void* const context);
 #define log_info(...) LOG(LOG_LEVEL_INFO, __VA_ARGS__)
 #define log_debug(...) LOG(LOG_LEVEL_DEBUG, __VA_ARGS__)
 
+// Wyciągnięcie samej nazwy pliku ze ścieżki rozdzielonej ukośnikiem `/` (Linux/GCC).
 #define __FILENAME__ (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
 
+// Asercja czasu wykonania. Uwaga: odwołuje się do `LOG_CRITICAL` (wielkimi literami),
+// podczas gdy zdefiniowane powyżej makro nazywa się `log_critical` (małymi literami).
 #define HAL_ASSERT(condition)                                                \
     if (!(condition)) do {                                                   \
             LOG_CRITICAL("Assertion failed in " __FILE__ ":%u\n", __LINE__); \
     } while (0)
+// Asercja umożliwiająca dopisanie bloku `else { ... }`, który wykona się, gdy warunek jest spełniony.
 #define HAL_ASSERT_AND_EXECUTE(condition) \
     HAL_ASSERT(condition);                \
     else
+
+/*
+ * ============================================================================
+ * Jak działa poniższy blok makr preprocesora? (W prostych słowach)
+ * ============================================================================
+ * Preprocesor C nie posiada zwykłego „if (nazwa_makra_istnieje)”, dlatego
+ * autorzy wykorzystali klasyczne sztuczki metaprogramowania:
+ *  1. Podwójna indirekcja `HALI_STR` / `HALI_STR1` oraz `CAT` / `CAT1`:
+ *     gwarantuje rozwinięcie wartości makr ZANIM zostaną sklejone operatorem `##`
+ *     lub zamienione na napis operatorem `#` (np. `LOG_CHANNEL` -> `MOTOR` -> `MOTOR_LOG_CHANNEL`).
+ *  2. Sztuczka `PROBE` / `IS_PROBE` / `SECOND` / `NOT` / `BOOL`:
+ *     `NOT_0` rozwija się do dwóch argumentów `~, 1`, dzięki czemu `SECOND` zwraca `1`.
+ *     Dla każdej innej wartości (lub niezdefiniowanego makra) `CAT(NOT_, x)` pozostaje
+ *     jednym tokenem i `SECOND(..., 0)` zwraca `0`. Dwa kolejne `NOT` dają `BOOL(x)` (0 lub 1).
+ *  3. `IF_ELSE(warunek)(blok_prawda)(blok_fałsz)`:
+ *     realizuje wyrażenie warunkowe w czasie kompilacji, aby sprawdzić, czy dany kanał
+ *     lub podkanał ma zdefiniowane makro `*_ENABLED` równe `0`.
+ *  4. Jeśli kanał (i opcjonalny podkanał) przejdą walidację numeru i poziomu, ustawiane
+ *     jest `HALI_LOG_ENABLED = 1`, a makro `LOG(...)` rozwija się do wywołania `log_write(...)`.
+ *     W przeciwnym razie `LOG(...)` rozwija się do pustego ciągu znaków (0 bajtów kodu!).
+ *
+ * UWAGA: Poniższego bloku makr nie wolno modyfikować — zachowano go w oryginalnej postaci.
+ */
 
 // clang-format off
 // The content below must NOT be altered (unless you are a developer or the almighty guinea pig)

@@ -2,8 +2,14 @@
  * Copyright (c) Kolo Naukowe Elektronikow, Akademia Gorniczo-Hutnicza im. Stanislawa Staszica w Krakowie 2020
  * Authors: Arkadiusz Balys, Kamil Kasperczyk, Witold Lukasik
  *
- * Main Kitty class
+ * @file NXP_Kitty.cpp
+ * @brief Implementacja klasy `Kitty`: inicjalizacja sprzętu, pętla główna, telemetria 191 B i komendy UART.
  *
+ * W prostych słowach:
+ * To jest „dyrygent” całego bolidu. Uruchamia wszystkie układy na płytce po starcie,
+ * pilnuje upływu czasu (`SysTick`), odbiera pojedyncze znaki sterujące z komputera,
+ * przetwarza każdą gotową klatkę z kamery, wysyła bogaty pakiet danych telemetrycznych
+ * (191 bajtów) i przekazuje gotowe polecenia do serwa oraz obu silników.
  */
 
 #include "HALina_led_line.hpp"
@@ -16,11 +22,19 @@
 #include "clock_config.h"
 #include "pin_mux.h"
 #include "printf.h"
-bool algorithmTrigger       = false;
-bool commandTerminalTrigger = false;
-bool frameTrigger           = false;
+bool algorithmTrigger       = false; ///< Historyczna flaga z `PIT1` (nieużywana w pętli `proc()`).
+bool commandTerminalTrigger = false; ///< Historyczna flaga z `PIT1`.
+bool frameTrigger           = false; ///< Historyczna flaga z `PIT1`.
 
-bool pixyTrigger = false;
+bool pixyTrigger = false; ///< Historyczna flaga dla dawnej kamery Pixy.
+
+/**
+ * @brief Callback przerwania `PIT1` (30 Hz) podnoszący historyczne flagi zadań.
+ *
+ * W prostych słowach:
+ * Został po starszej wersji firmware'u, w której różne zadania uruchamiały się na
+ * sztywno 30 razy na sekundę. Dziś główny rytm jazdy wyznacza sama kamera.
+ */
 void pit_generalHandler(uint32_t*) {
     algorithmTrigger       = true;
     commandTerminalTrigger = true;
@@ -28,22 +42,44 @@ void pit_generalHandler(uint32_t*) {
     pixyTrigger            = true;
 }
 
-bool cameraDataReceived = false;
+bool cameraDataReceived = false; ///< Ustawiane na `true` przez `NXP_Camera::pitInterrupt()`, gdy gotowa jest cała klatka 128 px.
 
+/**
+ * @brief Funkcja wyjściowa loggera i `fctprintf` kierująca znaki na `UART0` (`uartDebug`).
+ * @warning Ten sam port `UART0` przesyła też binarną ramkę telemetryczną 191 B!
+ */
 void logWrite(char c, [[maybe_unused]] void* const context) { Kitty::kitty().uartDebug.write(c); }
 
 uint_fast64_t Kitty::milliseconds = 0;
 extern "C" {
-bool systickTrigger = false;
+bool systickTrigger = false; ///< Flaga ustawiana co 1 ms przez `SysTick_Handler`.
+
+/**
+ * @brief Sprzętowe przerwanie zegara systemowego SysTick (co 1 ms).
+ *
+ * W prostych słowach:
+ * Wewnętrzny „zegarek” bolidu — tyka tysiąc razy na sekundę i dzięki niemu cały
+ * program wie, ile milisekund minęło (np. do opóźnień, debounce'u i pomiaru czasu stopu).
+ */
 void SysTick_Handler(void) {
     Kitty::millisIncrease();
     systickTrigger = true;
 }
 }
 
-float motorL = 0.0f;
-float motorR = 0.0f;
+float motorL = 0.0f; ///< Aktualna moc ręcznego sterowania lewego silnika (komendy `'1'`/`'2'`).
+float motorR = 0.0f; ///< Aktualna moc ręcznego sterowania prawego silnika (komendy `'1'`/`'2'`).
 
+/**
+ * @brief Obsługa pojedynczego bajtu odebranego na `UART0` — strojenie na żywo i sterowanie ręczne.
+ * @param receivedByte Odebrany znak ASCII.
+ *
+ * W prostych słowach:
+ * Kiedy połączysz się z autem przez kabel USB-UART lub moduł Bluetooth, wysłanie jednej
+ * literki albo znaku pozwala od razu wystartować (`r`), zatrzymać (`s`), zresetować (`x`),
+ * przejechać się ręcznie (`1`–`4`) albo delikatnie podkręcić dowolny parametr jazdy.
+ * Jeśli w menu wyłączono UART (`uartEnabled == false`), funkcja nic nie robi.
+ */
 void Kitty::uartCallback(uint8_t receivedByte) {
     if(!kitty().params.getUartEnabled()) return;
     switch (receivedByte) {
@@ -59,6 +95,7 @@ void Kitty::uartCallback(uint8_t receivedByte) {
         case 'p':
             break;
         case 'o':
+            // @warning `setStartRPM` przyjmuje `uint32_t`, więc `0.3` jest obcinane do `0`.
             kitty().params.setStartRPM(0.3);
             break;
         case 'r':
@@ -253,8 +290,23 @@ void Kitty::uartCallback(uint8_t receivedByte) {
 }
 
 
+/**
+ * @brief Przekazuje każdy bajt z `UART4` do maszyny stanów deserializera `UART_Frame`.
+ *
+ * W prostych słowach:
+ * Słucha dawnej pomocniczej płytki KLZ i składa przychodzące bajty w gotową ramkę danych.
+ */
 void Kitty::uartKLZCallback(uint8_t data) { Kitty::kitty().uartFrame.deserialize(&data, sizeof(data)); }
 
+/**
+ * @brief Odbiera 2-bajtowy pomiar odległości (big-endian) zdekodowany z ramki `UART4`.
+ * @param data Wskaźnik do ładunku ramki (1-2 bajty).
+ * @param length Liczba bajtów w ładunku.
+ *
+ * W prostych słowach:
+ * Skleja dwa kolejne bajty w jedną liczbę 16-bitową i zapisuje ją w `differential`
+ * (obecnie wartość ta nie jest już używana, bo dystans mierzy lokalny HC-SR04).
+ */
 void Kitty::onKLZDataReceivedCallback(uint8_t* data, size_t length) {
     if (length == 0 || length > 2) {
         return;
@@ -267,6 +319,18 @@ void Kitty::onKLZDataReceivedCallback(uint8_t* data, size_t length) {
     Kitty::kitty().differential.setKlzDistance(distance);
 }
 
+/**
+ * @brief Kompletna inicjalizacja sprzętowa i programowa bolidu po resecie.
+ *
+ * W prostych słowach:
+ * „Budzi” po kolei wszystkie elementy samochodu: zegar systemowy, timery PWM, trzy
+ * porty UART, diody, wyświetlacz, serwo, kamerę z przetwornikiem HSADC, enkodery,
+ * menu, silniki oraz czujnik odległości HC-SR04. Na końcu wypisuje komunikat o gotowości.
+ *
+ * @note `menu.init()` i `camera.start()` są obecnie wywoływane dwukrotnie (nieszkodliwy
+ *       efekt wcześniejszych edycji); `motors.setValue(0.2, 0.2)` wykonuje się, gdy
+ *       mostek H jest jeszcze zablokowany przez `motors.init()`.
+ */
 void Kitty::init() {
     BOARD_InitBootPins();
     BOARD_InitBootClocks();
@@ -327,6 +391,13 @@ void Kitty::init() {
 }
 
 
+/**
+ * @brief Włącza zegary portów (PORTA, PORTB, PORTE) oraz modułów FTM0 i FTM3.
+ *
+ * W prostych słowach:
+ * W mikrokontrolerach ARM każdy układ jest domyślnie „wyłączony z prądu”, żeby
+ * oszczędzać energię — ta funkcja włącza zegar dla timerów sterujących serwem i silnikami.
+ */
 void Kitty::FTM_Init() {
     SIM->SOPT2 |= SIM_SOPT2_PLLFLLSEL_MASK;
     SIM->SOPT2 |= SIM_SOPT2_TIMESRC(1);
@@ -337,12 +408,26 @@ void Kitty::FTM_Init() {
     SIM->SCGC6 |= SIM_SCGC6_FTM3_MASK;
 }
 
-static constexpr size_t FRAME_SIZE = 191;
-uint8_t frame[FRAME_SIZE]; // 1 start + 128 danych + 1 end
+static constexpr size_t FRAME_SIZE = 191; ///< Stały rozmiar binarnej ramki telemetrycznej na `UART0`.
+uint8_t frame[FRAME_SIZE]; ///< Bufor ramki telemetrycznej (bajt 133 pozostaje obecnie nieprzypisany).
 
-bool menuActive = false;
-uint8_t sr04Triggered = 0;
+bool menuActive = false;    ///< Czy menu pokładowe nadal blokuje jazdę.
+uint8_t sr04Triggered = 0;  ///< Historyczna flaga blokująca kamerę podczas pomiaru SR04 (obecnie stale 0).
 
+/**
+ * @brief Jedna iteracja głównej pętli programu `Kitty`.
+ *
+ * W prostych słowach:
+ * Wykonywana tysiące razy na sekundę. W każdej iteracji:
+ * 1. Przesuwa animację diod LED (`magicDiodComposition`).
+ * 2. Jeśli auto już ostatecznie stanęło przed przeszkodą, trzyma serwo i silniki na 0.
+ * 3. Aktualizuje menu na wyświetlaczu (jeśli jeszcze nie wystartowaliśmy).
+ * 4. Gdy tylko kamera skończy zbierać nową klatkę 128 px:
+ *    - uruchamia algorytm szukania linii, przejść i wzorców,
+ *    - pakuje wszystkie pomiary i parametry do 191-bajtowej ramki (big-endian)
+ *      i co drugą klatkę wysyła ją na `UART0` (921 600 bps),
+ *    - jeśli trwa wyścig (`!menuActive`), ustawia skręt serwa oraz moc obu silników.
+ */
 void Kitty::proc() {
     if (!sr04Triggered) {
         magicDiodComposition();
@@ -366,7 +451,9 @@ void Kitty::proc() {
 
         float position = newAlgorithm.calculatePosition(cameraDataBuf, millis());
 
-        ////////////////////////////// LOG ////////////////////////////////
+        // ===== PAKOWANIE RAMKI TELEMETRYCZNEJ 191 BAJTÓW (big-endian) =====
+        // Nagłówek synchronizacyjny: 0x00, 0xFF, 0x00, 0xFF.
+        // Uwaga: bajt o indeksie 133 pozostaje niewykorzystany (wartość 0).
         size_t idx   = 0;
         frame[idx++] = 0;   // start
         frame[idx++] = 255; // start
@@ -375,6 +462,7 @@ void Kitty::proc() {
 
         uint16_t* buffer = static_cast<uint16_t*>(cameraDataBuf);
 
+        // Skalowanie 12-bitowych próbek HSADC przez /110, aby zmieściły się w 1 bajcie.
         for (size_t i = 0; i < 128; i++) frame[idx++] = (uint8_t)(buffer[i] / 110);
 
         frame[132] = (uint8_t)(position + 63);
@@ -507,6 +595,7 @@ void Kitty::proc() {
         //     uartDebug.write((char*)frame, FRAME_SIZE);
         // }
 
+        // Co druga klatka trafia na UART0, żeby nie wysycić pasma 921 600 bps przy szybkim taktowaniu kamery.
         static int frameCounter = 0;
         frameCounter++;
         if (frameCounter % 2 == 0) {
@@ -519,6 +608,8 @@ void Kitty::proc() {
             return;
         
         
+        // Znak minus dopasowuje kierunek skrętu serwa do odwróconego skanowania krawędzi w `Algorithm`.
+        // W trybie dojazdu do przeszkody (`distanceModeActive`) koła są prostowane.
         float servoPosition = -(position / params.getServoDivider());
         if (differential.isDistanceModeActive()) servoPosition = 0;
 
@@ -528,6 +619,14 @@ void Kitty::proc() {
     }
 }
 
+/**
+ * @brief Efekt „biegającego światła” na 8 diodach LED (w stylu samochodu Knight Rider).
+ *
+ * W prostych słowach:
+ * Co 5000 wywołań pętli głównej gasi poprzednią diodę i zapala następną, odbijając
+ * światło od jednego końca listwy do drugiego. To prosty sposób, żeby jednym rzutem oka
+ * sprawdzić, czy mikrokontroler nie zawiesił się.
+ */
 void Kitty::magicDiodComposition() {
     static uint32_t licznik   = 0;
     static int8_t   ledIndex  = 0;

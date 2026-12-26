@@ -1,3 +1,13 @@
+// ==============================================================================
+// Plik: jlink/flash.jlink.template
+// Opis: Szablon skryptu SEGGER J-Link Commander używany przez `target_jlink_flash()`.
+//
+// W prostych słowach:
+// Lista poleceń dla programatora J-Link: wybiera interfejs SWD (`si 1`), automatyczną
+// prędkość, resetuje i zatrzymuje procesor, wgrywa plik binarny pod wskazany adres,
+// ponownie resetuje, uruchamia program (`g`) i zamyka narzędzie.
+// Zmienne `${FLASH_FILE}` i `${BASE_ADDRESS}` podmienia CMake przez `configure_file`.
+// ==============================================================================
 si 1
 speed auto
 r

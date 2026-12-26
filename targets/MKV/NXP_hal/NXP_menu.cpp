@@ -1,7 +1,29 @@
+/**
+ * @file NXP_menu.cpp
+ * @brief Implementacja menu pokładowego na 4-cyfrowym wyświetlaczu 7-segmentowym.
+ *
+ * W prostych słowach:
+ * Ten plik obsługuje wszystkie cztery przyciski przy ekraniku samochodu. Po naciśnięciu
+ * przycisku zmiany strony pokazuje przez chwilę krótki skrót nazwy parametru (np. `SDIV`
+ * albo `PIDP`), a potem wyświetla jego wartość i pozwala zwiększać lub zmniejszać ją
+ * przyciskami `+` i `-`. Uwaga: para znaków `\[` w napisach rysuje na dwóch cyfrach
+ * szeroką literę `M` (np. `RP\[` wyświetla się jako `RPM`).
+ */
+
 #include "NXP_menu.hpp"
 
 #include <string>
 
+/**
+ * @brief Formatuje liczbę zmiennoprzecinkową jako 4-cyfrowy napis z zerami wiodącymi (0000..9999).
+ * @param value Wartość do wyświetlenia (część ułamkowa jest ucinana przez rzutowanie na `int`).
+ * @return 4-znakowy ciąg gotowy do przekazania do `display.print()`.
+ *
+ * W prostych słowach:
+ * Ponieważ wyświetlacz ma tylko 4 cyfry i nie pokazuje ułamków dla wszystkich stron,
+ * wiele parametrów mnożymy najpierw np. przez 10 albo 100 (jak `1.9` → `0190`), a ta
+ * funkcja przycina liczbę do zakresu 0..9999 i dopisuje zera z przodu.
+ */
 std::string formatString(float value) {
     int intValue = static_cast<int>(value);
 
@@ -17,10 +39,21 @@ std::string formatString(float value) {
 // 0       1       2       3
 // PAGE+   VAL+    VAL-    RUN
 
+/**
+ * @brief Cykliczna obsługa przycisków, podglądu etykiet i odświeżania wyświetlacza.
+ * @param currentMillis Aktualny czas systemowy [ms].
+ * @return `true`, gdy menu jest nadal aktywne; `false`, gdy przejazd już trwa.
+ *
+ * W prostych słowach:
+ * Najpierw sprawdza, czy nie trzeba odczekać chwili po ostatnim kliknięciu (debounce)
+ * albo czy nadal nie wyświetla się nazwa dopiero co wybranej strony. Potem reaguje na
+ * przełączenie strony, zmianę wartości wybranego parametru albo naciśnięcie RUN.
+ */
 bool NXP_Menu::proc(uint32_t currentMillis) {
     // when menu start page is fired, disable menu forever
     if (!initialized || menuTrigger) return false;
 
+    // Debounce: ignoruje drgania styków przez `menuDebounceTimeMs` (175 ms).
     if (currentMillis - menuDebounceTimer < menuDebounceTimeMs) {
         display.update();
         return true;
@@ -33,13 +66,15 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
     }
 
 
+    // Przycisk PAGE+ (aktywny stanem niskim): przejście do kolejnej strony i pokazanie jej etykiety.
     if (!buttons.at(MenuButton::BUTTON_PAGE).get()) {
         currentMenuPage = static_cast<MenuPage>(currentMenuPage + 1);
+        // @warning Zawijanie przy `> 19` pomija stronę `PAGE_0RPM` (indeks 20)!
         if (currentMenuPage > 19) currentMenuPage = MenuPage::PAGE_STARTRPM; // DO THIS!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
         switch (currentMenuPage) {
             case MenuPage::PAGE_STARTRPM:
-                display.print("RP\\[");
+                display.print("RP\\["); // Wyświetlane jako „RPM” (znaki '\' i '[' tworzą szerokie M)
                 break;
                 
             case MenuPage::PAGE_PATTERN_STOP_ENABLE: display.print("PATT"); break;
@@ -55,12 +90,12 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
             case MenuPage::PAGE_DIFFCLAMP: display.print("DCLA"); break;
             case MenuPage::PAGE_CROSSCUT: display.print("CCUT"); break;
             case MenuPage::PAGE_BRIGHTNESSALPHA: display.print("BALP"); break;
-            case MenuPage::PAGE_CROSSING_MULT: display.print("C\\[U"); break;
+            case MenuPage::PAGE_CROSSING_MULT: display.print("C\\[U"); break; // Wyświetlane jako „CMU”
             case MenuPage::PAGE_CROSSINGALPHA: display.print("CALP"); break;
             case MenuPage::PAGE_CAMFREQ: display.print("CFRE"); break;
             case MenuPage::PAGE_ALGORITHM_OFFSET: display.print("AOFF"); break;
             case MenuPage::PAGE_ENABLE_UART: display.print("UART"); break;
-            case MenuPage::PAGE_PATTERN_TIMEOUT: display.print("TI\\["); break;
+            case MenuPage::PAGE_PATTERN_TIMEOUT: display.print("TI\\["); break; // Wyświetlane jako „TIM”
             case MenuPage::PAGE_0RPM:
                 motors.setEnabled(false);
                 display.print("TEST");
@@ -75,6 +110,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
     }
 
 
+    // Obsługa wyświetlania wartości i przycisków VAL+/VAL- dla bieżącej strony.
     switch (currentMenuPage) {
         case PAGE_STARTRPM: {
             std::string rpmText = formatString(params.getStartRPM());
@@ -112,6 +148,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         }
 
         case MenuPage::PAGE_SERVODIV: {
+            // Pokazuje wartość pomnożoną przez 10 (np. 19.0 -> 0190).
             std::string servoDivText = formatString(params.getServoDivider() * 10.0f);
             display.print(servoDivText.c_str());
 
@@ -126,6 +163,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         }
 
         case MenuPage::PAGE_SERVOALPHA: {
+            // Pokazuje alpha * 100 (np. 0.70 -> 0070).
             std::string brakeDividerText = formatString(params.getAlgorithmFilterAlpha() * 100.0f);
             display.print(brakeDividerText.c_str());
 
@@ -140,6 +178,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         }
 
         case MenuPage::PAGE_CORR: {
+            // Pokazuje próg korelacji * 100 (np. 0.58 -> 0058).
             std::string brakeDividerText = formatString(params.getPatternCorrelationThreshold() * 100.0f);
             display.print(brakeDividerText.c_str());
 
@@ -154,6 +193,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         }
 
         case MenuPage::PAGE_PID_KP: {
+            // Pokazuje Kp * 100 (np. 2.00 -> 0200).
             display.print(formatString(params.getPidKp() * 100).c_str());
 
             if (!buttons.at(MenuButton::BUTTON_VALUE_PLUS).get()) {
@@ -167,6 +207,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         }
 
         case MenuPage::PAGE_PID_KI: {
+            // Pokazuje Ki * 10000 (np. 0.00659 -> 0065).
             display.print(formatString(params.getPidKi() * 10000).c_str());
 
             if (!buttons.at(MenuButton::BUTTON_VALUE_PLUS).get()) {
@@ -181,6 +222,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
 
 
         case MenuPage::PAGE_BRAKE_ALL: {
+            // Pokazuje brakeAll * 10 (np. 19.0 -> 0190).
             std::string servoDivText = formatString(params.getBrakeAll() * 10.0f);
             display.print(servoDivText.c_str());
 
@@ -196,6 +238,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
 
 
         case MenuPage::PAGE_BRAKE_ONE: {
+            // Pokazuje brakeOne * 10 (np. 19.5 -> 0195).
             std::string servoDivText = formatString(params.getBrakeOne() * 10.0f);
             display.print(servoDivText.c_str());
 
@@ -211,6 +254,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
 
 
         case MenuPage::PAGE_BRAKE_CLAMP: {
+            // Pokazuje brakeClamp * 100 (np. 0.55 -> 0055).
             std::string servoDivText = formatString(params.getBrakeClamp() * 100.0f);
             display.print(servoDivText.c_str());
 
@@ -316,6 +360,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
 
 
         case MenuPage::PAGE_CAMFREQ: {
+            // Pokazuje częstotliwość kamery w kHz (np. 50000 Hz -> 0050).
             std::string servoDivText = formatString(params.getCameraPitFrequency() / 1000.0f);
             display.print(servoDivText.c_str());
 
@@ -343,12 +388,14 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         }
 
         case MenuPage::PAGE_PATTERN_TIMEOUT: {
+            // Pokazuje timeout w dziesiątkach sekundy (ms / 100, np. 1500 ms -> 0015).
             std::string servoDivText = formatString(params.getPatternDetectTimeoutMs() / 100.0f);
             display.print(servoDivText.c_str());
 
             if (!buttons.at(MenuButton::BUTTON_VALUE_PLUS).get()) {
                 params.setPatternDetectTimeoutMs(params.getPatternDetectTimeoutMs() + 250);
                 menuDebounceTimer = currentMillis;
+            // @warning Literówka historyczna: `/ 100.0f` jest zbędne (wynik bool/float nadal działa).
             } else if (!buttons.at(MenuButton::BUTTON_VALUE_MINUS).get() / 100.0f) {
                 params.setPatternDetectTimeoutMs(params.getPatternDetectTimeoutMs() - 250);
                 menuDebounceTimer = currentMillis;
@@ -363,6 +410,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
             if (!buttons.at(MenuButton::BUTTON_VALUE_PLUS).get()) {
                 params.setUartEnabled(true);
                 menuDebounceTimer = currentMillis;
+            // @warning Literówka historyczna: `/ 100.0f` jest zbędne (wynik bool/float nadal działa).
             } else if (!buttons.at(MenuButton::BUTTON_VALUE_MINUS).get() / 100.0f) {
                 params.setUartEnabled(false);
                 menuDebounceTimer = currentMillis;
@@ -375,6 +423,7 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
         default: break;
     }
 
+    // Przycisk RUN uruchamia odliczanie i start biegu.
     if (!buttons.at(MenuButton::BUTTON_RUN).get()) startRace(currentMillis);
 
     display.update();
@@ -383,6 +432,14 @@ bool NXP_Menu::proc(uint32_t currentMillis) {
 }
 
 
+/**
+ * @brief Wykonuje sekwencję startu wyścigu po 3-sekundowym opóźnieniu.
+ * @param currentMillis Aktualny czas systemowy [ms].
+ *
+ * W prostych słowach:
+ * Blokuje program na 3 sekundy (czas na ustawienie auta na torze), potem resetuje
+ * pamięć o starym wzorcu, załącza mostek H silników, wyłącza menu i gasi ekran.
+ */
 void NXP_Menu::startRace(uint32_t currentMillis) {
     delay_ms(3000);
     algorithm.clearPatterns(currentMillis);

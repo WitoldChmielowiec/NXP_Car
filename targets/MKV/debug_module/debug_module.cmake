@@ -1,3 +1,13 @@
+# ==============================================================================
+# Plik: targets/MKV/debug_module/debug_module.cmake
+# Opis: Definicja statycznej biblioteki `debug_module` (logger, printf, bufor kołowy).
+#
+# W prostych słowach:
+# Składa narzędzia pomocnicze potrzebne do wypisywania komunikatów diagnostycznych
+# (bez używania ciężkiego `malloc`), oraz prosty bufor kołowy wykorzystywany przez
+# sterownik portu szeregowego UART do kolejkowania wysyłanych i odbieranych bajtów.
+# ==============================================================================
+
 add_library(debug_module STATIC
                             ${CMAKE_CURRENT_LIST_DIR}/printf.c
                             ${CMAKE_CURRENT_LIST_DIR}/ring_buffer.c

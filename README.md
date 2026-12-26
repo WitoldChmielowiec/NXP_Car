@@ -9,12 +9,13 @@ Projekt łączy historyczną bazę sprzętową i warstwę abstrakcji **HALina** 
 ## Spis treści
 
 1. [O projekcie](#o-projekcie)
-2. [Najważniejsze możliwości](#najważniejsze-możliwości)
-3. [Architektura systemu](#architektura-systemu)
-4. [Struktura katalogów i tabela najważniejszych plików](#struktura-katalogów-i-tabela-najważniejszych-plików)
-5. [Platforma sprzętowa, zegary, pamięć i mapa pinów](#platforma-sprzętowa-zegary-pamięć-i-mapa-pinów)
-6. [Timery, przerwania i przepływ sterowania](#timery-przerwania-i-przepływ-sterowania)
-7. [Głęboki opis podsystemów i algorytmów](#głęboki-opis-podsystemów-i-algorytmów)
+2. [Jak zacząć? (przewodnik po repozytorium)](#jak-zacząć-przewodnik-po-repozytorium)
+3. [Najważniejsze możliwości](#najważniejsze-możliwości)
+4. [Architektura systemu](#architektura-systemu)
+5. [Struktura katalogów i tabela najważniejszych plików](#struktura-katalogów-i-tabela-najważniejszych-plików)
+6. [Platforma sprzętowa, zegary, pamięć i mapa pinów](#platforma-sprzętowa-zegary-pamięć-i-mapa-pinów)
+7. [Timery, przerwania i przepływ sterowania](#timery-przerwania-i-przepływ-sterowania)
+8. [Głęboki opis podsystemów i algorytmów](#głęboki-opis-podsystemów-i-algorytmów)
    - [Kamera liniowa (`NXP_Camera` + `HSADC0`)](#kamera-liniowa-nxp_camera--hsadc0)
    - [Algorytm śledzenia linii (`Algorithm::calculatePosition`)](#algorytm-śledzenia-linii-algorithmcalculateposition)
    - [Detekcja przejść i wzorców (`findCrossings` / `findPatterns`)](#detekcja-przejść-i-wzorców-findcrossings--findpatterns)
@@ -22,16 +23,16 @@ Projekt łączy historyczną bazę sprzętową i warstwę abstrakcji **HALina** 
    - [Czujnik odległości HC-SR04 (`NXP_SR04`)](#czujnik-odległości-hc-sr04-nxp_sr04)
    - [Napęd, serwo i enkodery kwadraturowe](#napęd-serwo-i-enkodery-kwadraturowe)
    - [Warstwa abstrakcji `HALina` i system logowania](#warstwa-abstrakcji-halina-i-system-logowania)
-8. [Centralna konfiguracja parametrów (`NXP_Params`)](#centralna-konfiguracja-parametrów-nxp_params)
-9. [Menu pokładowe na wyświetlaczu 7-segmentowym (`NXP_Menu`)](#menu-pokładowe-na-wyświetlaczu-7-segmentowym-nxp_menu)
-10. [Telemetria binarna i zdalne sterowanie przez UART](#telemetria-binarna-i-zdalne-sterowanie-przez-uart)
+9. [Centralna konfiguracja parametrów (`NXP_Params`)](#centralna-konfiguracja-parametrów-nxp_params)
+10. [Menu pokładowe na wyświetlaczu 7-segmentowym (`NXP_Menu`)](#menu-pokładowe-na-wyświetlaczu-7-segmentowym-nxp_menu)
+11. [Telemetria binarna i zdalne sterowanie przez UART](#telemetria-binarna-i-zdalne-sterowanie-przez-uart)
     - [Ramka telemetryczna 191 bajtów (`UART0`)](#ramka-telemetryczna-191-bajtów-uart0)
     - [Komendy jednobajtowe (`Kitty::uartCallback`)](#komendy-jednobajtowe-kittyuartcallback)
     - [Protokół ramkowy `UART_Frame` (`UART4` / historyczny KLZ)](#protokół-ramkowy-uart_frame-uart4--historyczny-klz)
-11. [Budowanie, wgrywanie i formatowanie kodu](#budowanie-wgrywanie-i-formatowanie-kodu)
-12. [Testy jednostkowe (`targets/x86`)](#testy-jednostkowe-targetsx86)
-13. [Znane niuanse, usterki i dług techniczny](#znane-niuanse-usterki-i-dług-techniczny)
-14. [Kierunki dalszego rozwoju](#kierunki-dalszego-rozwoju)
+12. [Budowanie, wgrywanie i formatowanie kodu](#budowanie-wgrywanie-i-formatowanie-kodu)
+13. [Testy jednostkowe (`targets/x86`)](#testy-jednostkowe-targetsx86)
+14. [Znane niuanse, usterki i dług techniczny](#znane-niuanse-usterki-i-dług-techniczny)
+15. [Kierunki dalszego rozwoju](#kierunki-dalszego-rozwoju)
 
 ---
 
@@ -44,6 +45,39 @@ Projekt działa w trybie **bare-metal** (bez RTOS — definicje `FSL_RTOS_BM` i 
 Historia repozytorium obejmuje 137 commitów:
 - **2020–2021**: powstanie platformy `HALina`, sterowników `NXP_hal` dla MKV58F24, modułu logowania, podstawowego regulatora PID oraz dwupłytkowej architektury (MKV + KLZ).
 - **2025–2026**: wprowadzenie nowego algorytmu detekcji linii i wzorców (korelacja Pearsona + zliczanie przejść), refaktoryzacja konfiguracji do `NXP_Params`, dodanie obsługi HC-SR04, dwuetapowego zatrzymywania, rozszerzonego menu i 191-bajtowej telemetrii po `UART0` (921 600 bps) dla zewnętrznego narzędzia wizualizacji (wspominanego w historii commitów jako `wykres.py`, nieobecnego w tym repozytorium), a następnie usunięcie przestarzałego targetu `KLZ`.
+
+---
+
+## Jak zacząć? (przewodnik po repozytorium)
+
+Większość plików w repozytorium to kod producenta (NXP/ARM), do którego na początku nie trzeba zaglądać. Wszystkie własne pliki źródłowe i konfiguracyjne zawierają polskie komentarze oznaczone jako **`W prostych słowach:`**, które w przystępny sposób streszczają ich rolę.
+
+Poniższa kolejność pozwala szybko złapać cały obraz projektu — od ogółu do szczegółów:
+
+### Krok 1 — Zobacz, gdzie program się zaczyna i jak jest złożony
+1. [targets/MKV/source/main.cpp](targets/MKV/source/main.cpp) — ma zaledwie kilka linii kodu. Pokazuje cały cykl życia programu: ustawienie zegara, jednorazowy start (`kitty.init()`) i nieskończoną pętlę (`kitty.proc()`).
+2. [targets/MKV/NXP_hal/NXP_Params.hpp](targets/MKV/NXP_hal/NXP_Params.hpp) — „panel ustawień” bolidu. Świetny na start, bo od razu zobaczysz, jakie parametry decydują o jeździe (prędkość, skręt, hamowanie, PID, kamera).
+3. [targets/MKV/NXP_hal/NXP_Kitty.hpp](targets/MKV/NXP_hal/NXP_Kitty.hpp) i [NXP_Kitty.cpp](targets/MKV/NXP_hal/NXP_Kitty.cpp) — główny „dyrygent” samochodu. Najpierw przejrzyj `init()` (co się uruchamia) i `proc()` (co dzieje się po otrzymaniu klatki z kamery); długą listę komend UART w `uartCallback()` możesz na razie tylko przekartkować.
+
+### Krok 2 — Zrozum „mózg” jazdy (algorytmy)
+4. [targets/MKV/algorithms/pid.hpp](targets/MKV/algorithms/pid.hpp) i [pid.cpp](targets/MKV/algorithms/pid.cpp) — mały, samodzielny moduł uczący podstaw regulacji prędkości/odległości.
+5. [targets/MKV/algorithms/camera.hpp](targets/MKV/algorithms/camera.hpp) i [camera.cpp](targets/MKV/algorithms/camera.cpp) — jak z paska 128 liczb jasności wylicza się środek toru i wykrywa wzorzec stopu.
+6. [targets/MKV/algorithms/motor.hpp](targets/MKV/algorithms/motor.hpp) i [motor.cpp](targets/MKV/algorithms/motor.cpp) — jak bolid zwalnia w zakrętach, kręci kołami z różną prędkością i zatrzymuje się przed przeszkodą.
+
+### Krok 3 — Sprawdź sterowanie fizycznym sprzętem
+Gdy wiesz już *co* robi auto, możesz zajrzeć *jak* rozmawia z elektroniką — wybierz tylko te elementy, które Cię interesują:
+- **Ruch**: [NXP_motor.cpp](targets/MKV/NXP_hal/NXP_motor.cpp), [NXP_servo.cpp](targets/MKV/NXP_hal/NXP_servo.cpp), [NXP_encoder.hpp](targets/MKV/NXP_hal/NXP_encoder.hpp)
+- **Czujniki**: [NXP_camera.cpp](targets/MKV/NXP_hal/NXP_camera.cpp), [NXP_SR04.cpp](targets/MKV/NXP_hal/NXP_SR04.cpp)
+- **Obsługa na płytce**: [NXP_menu.cpp](targets/MKV/NXP_hal/NXP_menu.cpp), [NXP_display.cpp](targets/MKV/NXP_hal/NXP_display.cpp)
+
+### Krok 4 — Dopiero później: niskopoziomowe peryferia i build
+- Sterowniki „pod maską”: `NXP_gpio`, `NXP_pwm`, `NXP_PIT`, `NXP_adc`, `NXP_uart`, `NXP_DMA`.
+- Pliki budowania: [CMakeLists.txt](CMakeLists.txt) → [targets/MKV/target.cmake](targets/MKV/target.cmake) → pozostałe `*.cmake` w katalogach modułów.
+- Interfejsy bazowe: katalog `halina/` (przydaje się, gdy chcesz zrozumieć, dlaczego klasy dziedziczą po `halina::Motor`, `halina::GPIO` itd.).
+
+> **Co spokojnie pominąć na początku:** `targets/MKV/CMSIS/`, `targets/MKV/drivers/`, `targets/MKV/board/` (kod SDK i pliki wygenerowane przez MCUXpresso), `printf.c/h`, `cpp_config.cpp`, `semihost_hardfault.c`, oraz nieużywane pozostałości (`NXP_I2C`, `NXP_frame.hpp`, `halina/command_terminal/`, `targets/MKV/application/`, `targets/x86/`).
+
+> **Wskazówka praktyczna:** Jeśli chcesz wprowadzić pierwszą małą zmianę, najbezpieczniej zacząć od przestawienia pojedynczej wartości domyślnej w [NXP_Params.hpp](targets/MKV/NXP_hal/NXP_Params.hpp) i ponownego skompilowania projektu (patrz [Budowanie, wgrywanie i formatowanie kodu](#budowanie-wgrywanie-i-formatowanie-kodu)).
 
 ---
 

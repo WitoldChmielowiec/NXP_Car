@@ -2,12 +2,26 @@
  * Copyright (c) Kolo Naukowe Elektronikow, Akademia Gorniczo-Hutnicza im. Stanislawa Staszica w Krakowie 2020
  * Authors: Arkadiusz Balys, Kamil Kasperczyk, Witold Lukasik
  *
- * NXP HALina implementation of 7-segment display driver
+ * @file NXP_display.cpp
+ * @brief Tablica znaków i implementacja multipleksowania wyświetlacza 7-segmentowego.
  *
+ * W prostych słowach:
+ * Ten plik jest „czcionką” oraz „sterownikiem odświeżania” naszego małego wyświetlacza.
+ * Zawiera gotową tabelę, które kreski zapalić dla każdej cyfry (0–9), minusa, spacji
+ * oraz liter A–Z — a nawet sprytną sztuczkę do rysowania ładnej, szerokiej litery `M`
+ * z dwóch sąsiednich pozycji (znaki `\` i `[`).
  */
 
 #include "NXP_display.hpp"
 
+/// Mapa masek bitowych segmentów odpowiadająca indeksom generowanym przez `HALina_Display::print()`.
+/// - indeksy 0..9: cyfry `'0'..'9'`
+/// - indeks 10: znak `'-'`
+/// - indeks 11: spacja
+/// - indeksy 12..37: wielkie litery `'A'..'Z'`
+/// - indeks 38 (`'['`): prawa połowa szerokiego `M`
+/// - indeks 39 (`'\\'`): lewa połowa szerokiego `M`
+/// Dzięki temu napis `"RP\\["` wygląda na wyświetlaczu jak czytelne „RPM”.
 uint32_t displayCharacters [] {
     // 0-9
     uint32_t(DISPLAY_A | DISPLAY_B | DISPLAY_C | DISPLAY_D | DISPLAY_E | DISPLAY_F),
@@ -53,10 +67,17 @@ uint32_t displayCharacters [] {
     uint32_t(DISPLAY_B | DISPLAY_C | DISPLAY_D | DISPLAY_F | DISPLAY_G),                           // Y
     uint32_t(DISPLAY_A | DISPLAY_B | DISPLAY_D | DISPLAY_E | DISPLAY_G),                           // Z
 
-    uint32_t(DISPLAY_A | DISPLAY_B | DISPLAY_C | DISPLAY_F),                                       // M (right half)
-    uint32_t(DISPLAY_A | DISPLAY_B | DISPLAY_E | DISPLAY_F)                                        // M (left half)
+    uint32_t(DISPLAY_A | DISPLAY_B | DISPLAY_C | DISPLAY_F),                                       // M (right half, znak '[')
+    uint32_t(DISPLAY_A | DISPLAY_B | DISPLAY_E | DISPLAY_F)                                        // M (left half, znak '\')
 };
 
+/**
+ * @brief Ustawia piny cyfr (`PTC0,1,2,5`) i segmentów (`PTC8..15`) jako wyjścia GPIO (`DSE=1`).
+ *
+ * W prostych słowach:
+ * Konfiguruje 12 nóżek mikrokontrolera do sterowania diodami wyświetlacza (z mocniejszym
+ * prądem wyjściowym `PORT_PCR_DSE_MASK`, żeby cyfry świeciły jasno) i gasi ekran.
+ */
 void NXP_Display::init() {
     DISPLAY_PORT->PCR[0] = PORT_PCR_MUX(1) | PORT_PCR_DSE_MASK;
     DISPLAY_PORT->PCR[1] = PORT_PCR_MUX(1) | PORT_PCR_DSE_MASK;
@@ -79,6 +100,14 @@ void NXP_Display::init() {
     segmentsOff();
 }
 
+/**
+ * @brief Wywołuje `updateISR(1)` po odliczeniu software'owego dzielnika odświeżania.
+ *
+ * W prostych słowach:
+ * Spowalnia przełączanie cyfr do tempa wynikającego z `SYSTICK_RATE_HZ` i `REFRESH_RATE_HZ`.
+ * W praktyce, ponieważ funkcja jest wołana z pętli głównej (a nie równo co 1 ms z SysTick),
+ * jej rzeczywista częstotliwość zależy od szybkości wykonywania `Kitty::proc()`.
+ */
 void NXP_Display::update() {
     static int refreshCounter;
 
@@ -102,11 +131,21 @@ void NXP_Display::update() {
     }
 }
 
+/**
+ * @brief Wykonuje jeden krok multipleksowania: gasi poprzednią cyfrę, ustawia segmenty i zapala kolejną.
+ * @param prescaler Liczba wywołań wymagana do przejścia na następną cyfrę.
+ *
+ * W prostych słowach:
+ * Najpierw wygasza wszystko (żeby nie było „duchów” poprzedniej cyfry na następnej),
+ * sprawdza w `displayBuffer`, jaki znak ma się pojawić (minus, spacja lub litera/cyfra
+ * z ewentualną kropką), włącza odpowiednie segmenty i na końcu zapala właściwą pozycję A1–A4.
+ */
 void NXP_Display::updateISR(uint32_t prescaler){
     static uint32_t refreshCnt;
     static uint32_t bufferCounter;
     if(displayEnable) {
         if (prescaler <= refreshCnt++) {
+            // Gasimy cyfry i segmenty przed zmianą, aby uniknąć efektu poświaty (ghosting).
             digitsOff();
             segmentsOff();
             if (displayBuffer[bufferCounter] == static_cast<uint8_t>(HALina_Display::SPECIAL_CHARACTERS::DASH)) {
@@ -124,6 +163,7 @@ void NXP_Display::updateISR(uint32_t prescaler){
             }
 
 
+            // Przejście cykliczne przez cztery cyfry: A1 -> A2 -> A3 -> A4 -> A1.
             switch (bufferCounter) {
                 case 0:
                     digitOn(DIGIT::A1);
