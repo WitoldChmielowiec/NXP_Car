@@ -1,39 +1,49 @@
 #pragma once
 
 #include "kitty/hal/IDisplay.hpp"
+#include "kitty/hal/II2c.hpp"
 
 #include <array>
 #include <cstdint>
 
 namespace kitty::rt1062 {
 
-/// I2C OLED display (SSD1306/SH1106 class) on LPI2C1.
+/// Complete SSD1306-class OLED driver over I2C (128x64, 6x8 font, 21x8 text grid).
 ///
-/// The text-grid logic (cursor, wrapping, newline) is fully implemented so the
-/// menu works in host builds. Only the I2C transfer is a TODO:
-///   TODO(hw): init panel registers, render the text grid to a 128x64
-///             framebuffer with a 6x8 font and flush it over LPI2C1
-///             (SCL = GPIO_AD_B1_00, SDA = GPIO_AD_B1_01, 400 kHz).
+/// Everything except the physical I2C transfer is implemented here:
+///  - panel init sequence (SSD1306 128x64),
+///  - text grid (cursor, wrapping, newline),
+///  - 5x7 font rendering into a 1024-byte framebuffer,
+///  - page-addressed flush via II2c.
+///
+/// Wiring: LPI2C1, SCL = GPIO_AD_B1_00, SDA = GPIO_AD_B1_01, address 0x3C (or 0x3D).
 class OledI2c final : public IDisplay {
 public:
-    OledI2c(const char* sclPad, const char* sdaPad, uint8_t i2cAddress = 0x3C);
+    using Framebuffer = std::array<uint8_t, kWidth * kHeight / 8>;
+
+    OledI2c(II2c& bus, uint8_t i2cAddress = 0x3C);
 
     void init() override;
     void clear() override;
     void setCursor(uint8_t column, uint8_t row) override;
     void print(const char* text) override;
+    /// Renders the text grid into the framebuffer and flushes all 8 pages over I2C.
     void show() override;
 
-    /// Returns the text buffer content of one row (for host tests/debugging).
-    const char* rowText(uint8_t row) const;
+    const Framebuffer& framebuffer() const { return framebuffer_; }
+    uint8_t            i2cAddress() const { return address_; }
+    /// Text buffer content of one row (for host tests/debugging).
+    const char*        rowText(uint8_t row) const;
 
 private:
     void putChar(char c);
+    void renderText();
+    bool sendCommands(const uint8_t* commands, std::size_t length);
 
-    const char* sclPad_;
-    const char* sdaPad_;
+    II2c&       bus_;
     uint8_t     address_;
     std::array<std::array<char, kColumns + 1>, kRows> buffer_{};
+    Framebuffer framebuffer_{};
     uint8_t     column_ = 0;
     uint8_t     row_    = 0;
 };

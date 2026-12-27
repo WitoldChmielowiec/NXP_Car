@@ -35,6 +35,7 @@ private:
         ItemType    type;
         float    Params::* floatMember;
         uint32_t Params::* uintMember;
+        uint16_t Params::* u16Member;
         uint8_t  Params::* u8Member;
         bool     Params::* boolMember;
         float step;

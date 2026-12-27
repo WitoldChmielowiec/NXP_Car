@@ -11,7 +11,7 @@ constexpr uint8_t kFlagPatternActive = 0x02;
 constexpr uint8_t kFlagStopped       = 0x04;
 } // namespace
 
-Car::Car(rt1062::Board& board)
+Car::Car(IBoard& board)
     : board_(board),
       params_(),
       fusion_(params_),

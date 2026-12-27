@@ -35,6 +35,7 @@ struct Params {
     // ---- Pattern detection (stop zone / finish marker) ----
     float    patternCorrelationThreshold = 0.58f; ///< Min Pearson correlation [0..1].
     uint32_t patternDetectTimeoutMs      = 1500;  ///< Pattern detection is disabled this long after start [ms].
+    uint8_t  patternMinCrossings         = 5;     ///< Min dark<->bright crossings in the frame for a pattern match.
     bool     patternStopEnabled          = true;  ///< Master switch for pattern-triggered stopping.
 
     // ---- Obstacle stopping (optional HC-SR04) ----

@@ -6,7 +6,8 @@ namespace kitty::rt1062 {
 Board::Board()
     : clock_(),
       uart_(pins::kUartTelemetry, 921600),
-      display_(pins::kOledScl, pins::kOledSda),
+      i2c_(pins::kOledScl, pins::kOledSda, 400000),
+      display_(i2c_),
       cameraA_(pins::kCamA_Clk, pins::kCamA_Si, 0),
       cameraB_(pins::kCamB_Clk, pins::kCamB_Si, 1),
       motorForwardPwm_(pins::kMotorForwardPwm, 20000),
@@ -27,7 +28,7 @@ Board::Board()
 void Board::init() {
     if (initialized_) return;
 
-    // Clock/SysTick: TODO(hw) enable SysTick 1 ms in startup code.
+    // Clock/SysTick: TODO(hw) enable SysTick 1 ms in startup code (docs/DRIVERS.md).
     uart_.init();
     display_.init();
 

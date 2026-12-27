@@ -21,6 +21,9 @@ public:
     PatternDetector();
     explicit PatternDetector(Template pattern);
 
+    /// The built-in default template (128 samples).
+    static const std::array<float, kLineCameraPixels>& defaultTemplate();
+
     /// Restarts detection and the post-start blackout timer at nowMs.
     void reset(uint32_t nowMs);
 

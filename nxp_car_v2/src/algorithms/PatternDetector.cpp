@@ -6,9 +6,6 @@ namespace kitty {
 
 namespace {
 
-/// Minimum number of dark<->bright crossings required alongside the correlation.
-constexpr uint8_t kMinCrossings = 5;
-
 /// Correlation is only accepted when both signals are well above a flat line.
 constexpr float kMinNorm = 1e-3f;
 
@@ -24,6 +21,10 @@ constexpr std::array<float, kLineCameraPixels> kDefaultPattern = {
     58,  52,  52,  47,  44,  38,  37,  26,  20,  16,  14,  9,   10,  6,   8,   4,   0,   0};
 
 } // namespace
+
+const std::array<float, kLineCameraPixels>& PatternDetector::defaultTemplate() {
+    return kDefaultPattern;
+}
 
 PatternDetector::PatternDetector() : PatternDetector(Template(kDefaultPattern)) {}
 
@@ -71,7 +72,7 @@ bool PatternDetector::update(const LineFrame& filtered, uint8_t crossings, uint3
 
     const bool match = patternNorm_ > kMinNorm &&
                        corr > params.patternCorrelationThreshold &&
-                       crossings >= kMinCrossings;
+                       crossings >= params.patternMinCrossings;
 
     // Edge-triggered: one event when the pattern appears, none while it stays.
     const bool event = match && !active_;

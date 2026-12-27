@@ -7,7 +7,7 @@ namespace kitty {
 
 namespace {
 constexpr uint32_t kDebounceMs       = 150;
-constexpr uint8_t  kMenuItemCount    = 17;
+constexpr uint8_t  kMenuItemCount    = 21;
 } // namespace
 
 Menu::Menu(IDisplay& display, IGpio& btnPage, IGpio& btnPlus, IGpio& btnMinus, IGpio& btnRun,
@@ -20,40 +20,49 @@ Menu::Menu(IDisplay& display, IGpio& btnPage, IGpio& btnPlus, IGpio& btnMinus, I
       params_(params) {}
 
 const Menu::Item* Menu::items() {
+    // Columns: label, type, float, uint32, uint16, uint8, bool, step, min, max.
     static const Item kItems[kMenuItemCount] = {
-        {"Target throttle", ItemType::Float, &Params::targetThrottle, nullptr, nullptr, nullptr,
+        {"Target throttle", ItemType::Float, &Params::targetThrottle, nullptr, nullptr, nullptr, nullptr,
          0.05f, 0.0f, 1.0f},
-        {"Creep throttle", ItemType::Float, &Params::creepThrottle, nullptr, nullptr, nullptr,
+        {"Creep throttle", ItemType::Float, &Params::creepThrottle, nullptr, nullptr, nullptr, nullptr,
          0.05f, 0.0f, 1.0f},
         {"Corner speed gain", ItemType::Float, &Params::cornerSpeedGain, nullptr, nullptr, nullptr,
-         0.002f, 0.0f, 0.1f},
+         nullptr, 0.002f, 0.0f, 0.1f},
         {"Min corner factor", ItemType::Float, &Params::minCornerFactor, nullptr, nullptr, nullptr,
-         0.05f, 0.1f, 1.0f},
+         nullptr, 0.05f, 0.1f, 1.0f},
         {"Throttle ramp", ItemType::Float, &Params::throttleRampPerSec, nullptr, nullptr, nullptr,
-         0.1f, 0.1f, 10.0f},
-        {"Servo divider", ItemType::Float, &Params::servoDivider, nullptr, nullptr, nullptr,
+         nullptr, 0.1f, 0.1f, 10.0f},
+        {"Servo divider", ItemType::Float, &Params::servoDivider, nullptr, nullptr, nullptr, nullptr,
          0.5f, 1.0f, 100.0f},
-        {"Steering trim", ItemType::Float, &Params::steeringTrim, nullptr, nullptr, nullptr,
+        {"Steering trim", ItemType::Float, &Params::steeringTrim, nullptr, nullptr, nullptr, nullptr,
          0.05f, -1.0f, 1.0f},
-        {"Steering gain", ItemType::Float, &Params::steeringGain, nullptr, nullptr, nullptr,
+        {"Steering gain", ItemType::Float, &Params::steeringGain, nullptr, nullptr, nullptr, nullptr,
          0.05f, 0.0f, 3.0f},
         {"Line filter alpha", ItemType::Float, &Params::lineFilterAlpha, nullptr, nullptr, nullptr,
-         0.05f, 0.01f, 1.0f},
+         nullptr, 0.05f, 0.01f, 1.0f},
         {"Brightness mean a", ItemType::Float, &Params::brightnessMeanAlpha, nullptr, nullptr, nullptr,
-         0.05f, 0.01f, 1.0f},
+         nullptr, 0.05f, 0.01f, 1.0f},
         {"Frame filter alpha", ItemType::Float, &Params::frameFilterAlpha, nullptr, nullptr, nullptr,
-         0.05f, 0.01f, 1.0f},
+         nullptr, 0.05f, 0.01f, 1.0f},
         {"Crossing mult", ItemType::Float, &Params::crossingsBrightnessMultiplier, nullptr, nullptr,
-         nullptr, 0.05f, 0.1f, 5.0f},
-        {"Crossings cut", ItemType::Int, nullptr, nullptr, &Params::crossingsCut, nullptr,
+         nullptr, nullptr, 0.05f, 0.1f, 5.0f},
+        {"Crossings cut", ItemType::Int, nullptr, nullptr, nullptr, &Params::crossingsCut, nullptr,
          1.0f, 0.0f, 20.0f},
-        {"Pattern corr thresh", ItemType::Float, &Params::patternCorrelationThreshold, nullptr,
+        {"Pattern corr thresh", ItemType::Float, &Params::patternCorrelationThreshold, nullptr, nullptr,
          nullptr, nullptr, 0.01f, 0.0f, 1.0f},
-        {"Pattern timeout ms", ItemType::Int, nullptr, &Params::patternDetectTimeoutMs, nullptr,
+        {"Pattern timeout ms", ItemType::Int, nullptr, &Params::patternDetectTimeoutMs, nullptr, nullptr,
          nullptr, 100.0f, 0.0f, 10000.0f},
-        {"Pattern stop", ItemType::Bool, nullptr, nullptr, nullptr, &Params::patternStopEnabled,
+        {"Pattern min crosses", ItemType::Int, nullptr, nullptr, nullptr, &Params::patternMinCrossings,
+         nullptr, 1.0f, 0.0f, 20.0f},
+        {"Pattern stop", ItemType::Bool, nullptr, nullptr, nullptr, nullptr, &Params::patternStopEnabled,
          1.0f, 0.0f, 1.0f},
-        {"Telemetry period ms", ItemType::Int, nullptr, &Params::telemetryPeriodMs, nullptr,
+        {"Slowdown ms", ItemType::Int, nullptr, &Params::slowdownMs, nullptr, nullptr, nullptr,
+         100.0f, 0.0f, 10000.0f},
+        {"Creep timeout ms", ItemType::Int, nullptr, &Params::creepTimeoutMs, nullptr, nullptr, nullptr,
+         100.0f, 0.0f, 10000.0f},
+        {"Stop distance mm", ItemType::Int, nullptr, nullptr, &Params::stopDistanceMm, nullptr, nullptr,
+         10.0f, 10.0f, 2000.0f},
+        {"Telemetry period ms", ItemType::Int, nullptr, &Params::telemetryPeriodMs, nullptr, nullptr,
          nullptr, 5.0f, 1.0f, 1000.0f},
     };
     return kItems;
@@ -97,6 +106,7 @@ float Menu::getValue(const Item& item) const {
             return item.floatMember != nullptr ? params_.*item.floatMember : 0.0f;
         case ItemType::Int:
             if (item.uintMember != nullptr) return static_cast<float>(params_.*item.uintMember);
+            if (item.u16Member != nullptr) return static_cast<float>(params_.*item.u16Member);
             if (item.u8Member != nullptr) return static_cast<float>(params_.*item.u8Member);
             return 0.0f;
         case ItemType::Bool:
@@ -114,6 +124,8 @@ void Menu::setValue(const Item& item, float value) {
         case ItemType::Int:
             if (item.uintMember != nullptr) {
                 params_.*item.uintMember = static_cast<uint32_t>(clamped);
+            } else if (item.u16Member != nullptr) {
+                params_.*item.u16Member = static_cast<uint16_t>(clamped);
             } else if (item.u8Member != nullptr) {
                 params_.*item.u8Member = static_cast<uint8_t>(clamped);
             }

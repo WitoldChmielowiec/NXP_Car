@@ -29,14 +29,14 @@ main.cpp
         ├── DriveController (algorithms)  throttle + steering, corner slowdown, ramp
         │     └── ObstacleStopper  two-stage pattern/obstacle stop
         └── Board (platform/rt1062)  owns all peripherals, exposes HAL interfaces
-              ├── SystemClock, Uart, Gpio, Pwm, LineScanCamera x2, Ultrasonic
+              ├── SystemClock, Uart, Gpio, Pwm, Lpi2c, LineScanCamera x2, Ultrasonic
               ├── BrushedMotor (H-bridge), Servo (PWM)
               └── OledI2c (SSD1306-class text grid over LPI2C1)
 ```
 
-All hardware access goes through `include/kitty/hal/I*.hpp`. RT1062 drivers live in
-`include/kitty/platform/rt1062/` and are currently **stubs** with `TODO(hw)` comments.
-No vendor / SDK / CMSIS code is included.
+All hardware access goes through `include/kitty/hal/I*.hpp`. RT1062 drivers live
+in `include/kitty/platform/rt1062/` and `src/platform/rt1062/`. No vendor / SDK /
+CMSIS code is included.
 
 ## Directory layout
 
@@ -44,57 +44,99 @@ No vendor / SDK / CMSIS code is included.
 nxp_car_v2/
 ├── CMakeLists.txt
 ├── cmake/arm-none-eabi.cmake
+├── docs/DRIVERS.md        RT1062 driver generation + MCUXpresso SDK integration guide
 ├── include/kitty/
 │   ├── Types.hpp, Params.hpp
-│   ├── hal/              IClock, IGpio, IPwm, IMotor, IServo, IDisplay,
-│   │                     ILineCamera, IUltrasonic, IUart
-│   ├── algorithms/       Pid, LineTracker, PatternDetector, CameraFusion,
-│   │                     ObstacleStopper, DriveController
-│   ├── app/              Menu, Telemetry, Car
-│   └── platform/rt1062/  Pins, Board, SystemClock, Gpio, Pwm, Uart, Motor,
-│                         Servo, OledI2c, LineScanCamera, Ultrasonic
-└── src/                  matching implementations
+│   ├── hal/               IBoard, IClock, IGpio, IPwm, II2c, IMotor, IServo, IDisplay,
+│   │                      ILineCamera, IUltrasonic, IUart
+│   ├── algorithms/        Pid, LineTracker, PatternDetector, CameraFusion,
+│   │                      ObstacleStopper, DriveController
+│   ├── app/               Menu, Telemetry, Car
+│   └── platform/
+│       ├── rt1062/        Pins, Board, SystemClock, Gpio, Pwm, Uart, Lpi2c, Motor,
+│       │                  Servo, OledI2c, LineScanCamera, Ultrasonic
+│       └── sim/           SimBoard (host fake board + clock/UART/GPIO/I2C/camera/motor/...)
+├── src/                   matching implementations (+ platform/sim/SimBoard.cpp)
+├── sim/sim_main.cpp       host simulation demo (nxp_car_sim)
+└── tests/                 host unit/integration tests (kitty_tests)
 ```
 
-## Building
+## Building and testing (host)
 
-Host smoke build (stub platform, no SDK, no cross toolchain needed):
+Host build uses the stub platform + host simulator; no SDK or cross toolchain
+needed (tested with MinGW g++ 15.2, CMake 4.4):
 
 ```sh
-cmake -S nxp_car_v2 -B build-host
+cmake -S nxp_car_v2 -B build-host -G "MinGW Makefiles"
 cmake --build build-host
 ```
 
-RT1062 cross build (skeleton; SDK integration pending):
+Run the demo and the test-suite:
 
 ```sh
-cmake -S nxp_car_v2 -B build-rt1062 ^
-      -DCMAKE_TOOLCHAIN_FILE=nxp_car_v2/cmake/arm-none-eabi.cmake ^
+./build-host/nxp_car_sim.exe     # 6 s simulated track, telemetry + stop at obstacle
+./build-host/kitty_tests.exe     # 27 test cases
+cd build-host && ctest --output-on-failure
+```
+
+`kitty_tests` covers: telemetry layout/commands, menu rendering + debounce +
+run request, full `Car` race cycle (start → drive → pattern → ultrasonic stop →
+reset), motor truth table, servo pulse mapping, OLED init/text/grid/page flush,
+`SystemClock`, `SimBoard` wiring, PID, `LineTracker`, `PatternDetector`,
+`CameraFusion`, `ObstacleStopper`, `DriveController`.
+
+## Building for RT1062
+
+Cross-compile the portable code + platform layer objects with the ARM toolchain
+(verified with `arm-none-eabi-gcc 14.3.1`):
+
+```sh
+cmake -S nxp_car_v2 -B build-rt1062 \
+      -DCMAKE_TOOLCHAIN_FILE=nxp_car_v2/cmake/arm-none-eabi.cmake \
       -DKITTY_TARGET=rt1062
 cmake --build build-rt1062
 ```
 
+By default this builds `kitty_core`, `kitty_platform` and `main.cpp` as objects
+and **does not link** the ELF (the MCUXpresso SDK startup, board files and
+external-flash linker script are not in the repo yet). After adding the SDK as
+described in **`docs/DRIVERS.md`**, configure with `-DKITTY_LINK_FIRMWARE=ON`
+to link `nxp_car_v2.elf`.
+
 ## What is implemented vs. stubbed
 
-Implemented (portable, host-buildable):
+Implemented and host-tested:
 - `Pid`, `LineTracker` (old line algorithm without encoders), `PatternDetector`
   (Pearson + crossings, time-based blackout, edge-triggered event), `CameraFusion`,
   `DriveController`, `ObstacleStopper`
-- `Params` (all tunables, defaults, reset), `Menu` logic + rendering,
-  `Telemetry` frame layout + command decoding, `Car` main loop
-- `OledI2c` text grid, `BrushedMotor`/`Servo` duty logic, stub Gpio/Pwm/Uart/Camera helpers
-  with host-simulation hooks (`injectFrame`, `injectDistance`, `simulateRx`, `simulateInput`)
+- `Params` (all tunables, defaults, reset), `Menu` (21 items, OLED rendering,
+  debounce), `Telemetry` frame layout + command decoding, `Car` main loop
+- `OledI2c` — complete SSD1306 driver: init sequence, 5x7 font, 1024-byte
+  framebuffer, page flush via `II2c`; only the I2C byte transfer is stubbed
+- `BrushedMotor` (IN1/IN2 PWM + enable logic), `Servo` (pulse mapping)
+- Host simulator: `SimBoard` + `nxp_car_sim` demo; test-suite (`ctest`)
 
-Stubs / to do on real hardware:
+Stubbed — needs MCUXpresso SDK / PCB schematic (full instructions in
+**[docs/DRIVERS.md](docs/DRIVERS.md)**):
 - `Pins.hpp` — only OLED LPI2C1 pins are confirmed; every other pin is `TBD_*`
-- `LineScanCamera` — RT1062 timer + 12-bit ADC state machine (port old `NXP_Camera`)
-- `OledI2c::show()` — I2C panel init + 6x8 font framebuffer flush over LPI2C1
-- `BrushedMotor` — confirm H-bridge truth table (IN1/IN2 PWM vs DIR/EN) and PWM frequency
-- `Servo` — confirm pulse range/frequency for the new servo
-- `Ultrasonic` — TRIG/ECHO timer + interrupt driver
-- `SystemClock` — SysTick 1 ms interrupt; `Uart` — LPUART init + RX interrupt/DMA
-- `Pwm`/`Gpio` — FlexPWM / IOMUXC register-level drivers
-- `PatternDetector` — re-record templates for the new horizontal and vertical mounts
-- MCUXpresso SDK: startup, vector table, linker script for external W25Q64 flash
-- `Params::cameraAxis` — confirm which physical camera (A/B) is horizontal once mounted
-- Telemetry frame layout — update the external `wykres.py`-style viewer to the 56-byte v2 frame
+- `SystemClock` — SysTick 1 ms interrupt
+- `Gpio` — IOMUXC pad config + GPIO registers; `Pwm` — FlexPWM channels
+- `Uart` — LPUART init + RX interrupt (telemetry/commands)
+- `Lpi2c` — LPI2C1 blocking master (OLED)
+- `LineScanCamera` — timer (PIT/QuadTimer) + 12-bit ADC state machine
+  (port of old `NXP_Camera`), two cameras
+- `Ultrasonic` — TRIG pulse + ECHO edge timestamping (GPT/GPIO IRQ)
+- `Board` — clock/pin init hooks; `main.cpp` calls `BOARD_InitBootPins()` /
+  `BOARD_InitBootClocks()` once SDK board files are added
+- MCUXpresso SDK: startup, vector table, `board/` files from Config Tools,
+  W25Q64 FlexSPI NOR config, external-flash linker script
+
+Notes for the first real-car runs:
+- `Params::cameraAxis` — confirm which physical camera (A/B) is horizontal once
+  mounted; set `lineOffset`, `servoDivider`, `steeringTrim`, etc. in the menu/UART.
+- `PatternDetector` — re-record templates for the new horizontal and vertical
+  mounts. The built-in default template has **4** crossings at its own mean,
+  while `Params::patternMinCrossings` defaults to **5**; either lower the
+  minimum (menu item *Pattern min crosses*) or use a sharper template.
+- Telemetry frame layout — update the external telemetry viewer to the 56-byte
+  v2 frame (`include/kitty/app/Telemetry.hpp`).

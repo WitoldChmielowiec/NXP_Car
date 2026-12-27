@@ -5,11 +5,7 @@
 #include "kitty/algorithms/DriveController.hpp"
 #include "kitty/app/Menu.hpp"
 #include "kitty/app/Telemetry.hpp"
-#include "kitty/hal/IClock.hpp"
-#include "kitty/hal/IMotor.hpp"
-#include "kitty/hal/IServo.hpp"
-#include "kitty/hal/IUart.hpp"
-#include "kitty/platform/rt1062/Board.hpp"
+#include "kitty/hal/IBoard.hpp"
 
 #include <cstdint>
 
@@ -24,7 +20,7 @@ namespace kitty {
 ///   4. send binary telemetry.
 class Car final : public CommandListener {
 public:
-    explicit Car(rt1062::Board& board);
+    explicit Car(IBoard& board);
 
     void init();
     void proc();
@@ -36,6 +32,8 @@ public:
     bool          isRunning() const { return running_; }
     Params&       params() { return params_; }
     const Params& params() const { return params_; }
+    const DriveController& drive() const { return drive_; }
+    const CameraFusion&    fusion() const { return fusion_; }
 
     // CommandListener (UART 'r' / 's' / 'x')
     void onStartRequested() override;
@@ -48,7 +46,7 @@ private:
     void sendTelemetry(uint32_t nowMs);
     TelemetryFrame buildTelemetryFrame(uint32_t nowMs) const;
 
-    rt1062::Board&  board_;
+    IBoard&         board_;
     Params          params_{};
     CameraFusion    fusion_;
     DriveController drive_;
