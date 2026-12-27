@@ -1,3 +1,13 @@
+/**
+ * @file Menu.cpp
+ * @brief Implementacja menu konfiguracyjnego `Menu` na wyświetlaczu OLED sterowanego czterema przyciskami.
+ *
+ * W prostych słowach:
+ * Ten plik pilnuje przycisków PAGE, PLUS, MINUS i RUN, pokazuje na ekranie numer pozycji,
+ * jej nazwę i aktualną wartość, a po naciśnięciu PLUS/MINUS zmienia odpowiednie pole w `Params`.
+ * Naciśnięcie RUN zgłasza prośbę startu i zamyka menu.
+ */
+
 #include "kitty/app/Menu.hpp"
 
 #include <algorithm>
@@ -6,10 +16,22 @@
 namespace kitty {
 
 namespace {
-constexpr uint32_t kDebounceMs       = 150;
-constexpr uint8_t  kMenuItemCount    = 21;
+constexpr uint32_t kDebounceMs       = 150; ///< Minimalny odstęp między zaakceptowanymi naciśnięciami tego samego przycisku [ms].
+constexpr uint8_t  kMenuItemCount    = 21;  ///< Liczba pozycji menu (musi zgadzać się z tablicą `kItems`).
 } // namespace
 
+/**
+ * @brief Konstruktor menu.
+ * @param display Wyświetlacz OLED.
+ * @param btnPage Przycisk przewijania pozycji (PAGE).
+ * @param btnPlus Przycisk zwiększania wartości (+).
+ * @param btnMinus Przycisk zmniejszania wartości (-).
+ * @param btnRun Przycisk uruchomienia przejazdu (RUN).
+ * @param params Referencja do edytowanych parametrów.
+ *
+ * W prostych słowach:
+ * Zapamiętuje referencje do ekranu, przycisków i wspólnych ustawień; niczego jeszcze nie rysuje.
+ */
 Menu::Menu(IDisplay& display, IGpio& btnPage, IGpio& btnPlus, IGpio& btnMinus, IGpio& btnRun,
            Params& params)
     : display_(display),
@@ -19,8 +41,12 @@ Menu::Menu(IDisplay& display, IGpio& btnPage, IGpio& btnPlus, IGpio& btnMinus, I
       btnRun_(btnRun),
       params_(params) {}
 
+/**
+ * @brief Zwraca tablicę wszystkich pozycji menu z ich zakresami i krokami zmiany.
+ * @return Wskaźnik do statycznej tablicy pozycji.
+ */
 const Menu::Item* Menu::items() {
-    // Columns: label, type, float, uint32, uint16, uint8, bool, step, min, max.
+    // Kolumny: etykieta, typ, float, uint32, uint16, uint8, bool, krok, min, max.
     static const Item kItems[kMenuItemCount] = {
         {"Target throttle", ItemType::Float, &Params::targetThrottle, nullptr, nullptr, nullptr, nullptr,
          0.05f, 0.0f, 1.0f},
@@ -68,10 +94,17 @@ const Menu::Item* Menu::items() {
     return kItems;
 }
 
+/**
+ * @brief Zwraca liczbę pozycji menu.
+ * @return Liczba pozycji w menu.
+ */
 uint8_t Menu::itemCount() {
     return kMenuItemCount;
 }
 
+/**
+ * @brief Przygotowuje menu do pracy: zeruje stan przycisków, włącza menu i rysuje pierwszy ekran.
+ */
 void Menu::init() {
     currentItem_  = 0;
     runRequested_ = false;
@@ -83,23 +116,38 @@ void Menu::init() {
     render();
 }
 
+/**
+ * @brief Włącza menu i od razu rysuje aktualny ekran.
+ */
 void Menu::enable() {
     enabled_ = true;
     render();
 }
 
+/**
+ * @brief Wyłącza menu i czyści wyświetlacz.
+ */
 void Menu::disable() {
     enabled_ = false;
     display_.clear();
     display_.show();
 }
 
+/**
+ * @brief Zwraca `true` jednokrotnie po wciśnięciu RUN i czyści zapamiętaną prośbę.
+ * @return `true`, jeśli od poprzedniego wywołania wciśnięto RUN.
+ */
 bool Menu::consumeRunRequest() {
     const bool requested = runRequested_;
     runRequested_        = false;
     return requested;
 }
 
+/**
+ * @brief Odczytuje aktualną wartość danej pozycji menu z `params_`.
+ * @param item Opis pozycji menu.
+ * @return Wartość pozycji jako `float`.
+ */
 float Menu::getValue(const Item& item) const {
     switch (item.type) {
         case ItemType::Float:
@@ -115,6 +163,11 @@ float Menu::getValue(const Item& item) const {
     return 0.0f;
 }
 
+/**
+ * @brief Zapisuje nową wartość pozycji menu, wcześniej przycinając ją do zakresu `min..max`.
+ * @param item Opis pozycji menu.
+ * @param value Nowa wartość.
+ */
 void Menu::setValue(const Item& item, float value) {
     const float clamped = std::clamp(value, item.min, item.max);
     switch (item.type) {
@@ -136,6 +189,11 @@ void Menu::setValue(const Item& item, float value) {
     }
 }
 
+/**
+ * @brief Zmienia wartość pozycji o jeden krok (dla Bool przełącza ON/OFF).
+ * @param item Opis pozycji menu.
+ * @param delta Kierunek zmiany: `+1` zwiększa, `-1` zmniejsza.
+ */
 void Menu::adjust(const Item& item, float delta) {
     if (item.type == ItemType::Bool) {
         setValue(item, getValue(item) > 0.5f ? 0.0f : 1.0f);
@@ -144,6 +202,13 @@ void Menu::adjust(const Item& item, float delta) {
     setValue(item, getValue(item) + delta * item.step);
 }
 
+/**
+ * @brief Rysuje aktualną pozycję menu na wyświetlaczu OLED.
+ *
+ * W prostych słowach:
+ * Na górze pokazuje numer pozycji, niżej jej nazwę, a pod spodem wartość (lub `[ ON ]`/`[ OFF ]`).
+ * Na dole wyświetla podpowiedź, które przyciski pełnią jaką rolę.
+ */
 void Menu::render() {
     const Item* list  = items();
     const uint8_t count = itemCount();
@@ -182,8 +247,19 @@ void Menu::render() {
     display_.show();
 }
 
+/**
+ * @brief Wykrywa pojedyncze naciśnięcie przycisku (zbocze opadające z debouncingiem).
+ * @param button Obsługiwany przycisk (aktywny stanem niskim).
+ * @param state Stan przycisku pamiętany między wywołaniami.
+ * @param nowMs Aktualny czas systemowy [ms].
+ * @return `true`, jeśli właśnie wykryto nowe, zaakceptowane naciśnięcie.
+ *
+ * W prostych słowach:
+ * Zdarzenie zgłaszane jest tylko raz na naciśnięcie i tylko wtedy, gdy od poprzedniego
+ * minęło co najmniej `kDebounceMs`, żeby eliminować drgania styków.
+ */
 bool Menu::pressedEdge(IGpio& button, ButtonState& state, uint32_t nowMs) {
-    const bool pressed = !button.read(); // buttons are active low
+    const bool pressed = !button.read(); // przyciski są aktywne stanem niskim
     bool event = false;
     if (pressed && !state.lastPressed &&
         (state.lastPressMs == 0 || nowMs - state.lastPressMs >= kDebounceMs)) {
@@ -194,6 +270,14 @@ bool Menu::pressedEdge(IGpio& button, ButtonState& state, uint32_t nowMs) {
     return event;
 }
 
+/**
+ * @brief Sprawdza przyciski i obsługuje nawigację, zmianę wartości lub start przejazdu.
+ * @param nowMs Aktualny czas systemowy [ms].
+ *
+ * W prostych słowach:
+ * Gdy menu jest włączone, reaguje na PAGE (następna pozycja), PLUS/MINUS (zmiana wartości)
+ * i RUN (zgłasza start i zamyka menu). Po każdej zmianie odświeża ekran.
+ */
 void Menu::proc(uint32_t nowMs) {
     if (!enabled_) return;
 

@@ -1,8 +1,24 @@
+/**
+ * @file Board.cpp
+ * @brief Implementacja klasy Board — tworzenia, podłączania i inicjalizacji wszystkich peryferiów RT1062.
+ *
+ * W prostych słowach:
+ * Tutaj powstają wszystkie sterowniki autka z przypisanymi pinami z `Pins.hpp`,
+ * a `Board::init()` po kolei je uruchamia i wybiera między kamerą A/B oraz przyciskami.
+ */
 #include "kitty/platform/rt1062/Board.hpp"
 #include "kitty/platform/rt1062/Pins.hpp"
 
 namespace kitty::rt1062 {
 
+/**
+ * @brief Tworzy wszystkie peryferia i przypisuje im piny oraz parametry pracy.
+ *
+ * W prostych słowach:
+ * Składa autko z klocków: łączy UART z pinami telemetrii, OLED z I2C, kamery z ich pinami
+ * CLK/SI i kanałami ADC, silnik z dwoma PWM-ami 20 kHz i pinem enable, serwo z PWM 50 Hz,
+ * przyciski jako wejścia z pull-upem, czujnik ultradźwiękowy oraz diodę LED.
+ */
 Board::Board()
     : clock_(),
       uart_(pins::kUartTelemetry, 921600),
@@ -25,10 +41,19 @@ Board::Board()
       ultrasonic_(pins::kUltrasonicTrigger, pins::kUltrasonicEcho),
       statusLed_(pins::kStatusLed, true, false) {}
 
+/**
+ * @brief Jednorazowo inicjalizuje wszystkie peryferia płyty.
+ *
+ * W prostych słowach:
+ * Jeśli płyta nie była jeszcze inicjalizowana, uruchamia po kolei UART, wyświetlacz,
+ * obie kamery (i od razu je startuje), silnik, serwo, cztery przyciski, czujnik
+ * ultradźwiękowy oraz diodę LED (którą od razu gasi).
+ * @note Kolejne wywołanie `init()` jest ignorowane dzięki fladze `initialized_`.
+ */
 void Board::init() {
     if (initialized_) return;
 
-    // Clock/SysTick: TODO(hw) enable SysTick 1 ms in startup code (docs/DRIVERS.md).
+    // Zegar/SysTick: TODO(hw) włączyć SysTick 1 ms w kodzie startowym (docs/DRIVERS.md).
     uart_.init();
     display_.init();
 
@@ -52,10 +77,20 @@ void Board::init() {
     initialized_ = true;
 }
 
+/**
+ * @brief Wybiera kamerę liniową na podstawie slotu.
+ * @param slot Slot kamery (`CameraSlot::A` dla kamery A, w przeciwnym razie kamera B).
+ * @return Referencja do odpowiedniej kamery.
+ */
 ILineCamera& Board::camera(CameraSlot slot) {
     return slot == CameraSlot::A ? cameraA_ : cameraB_;
 }
 
+/**
+ * @brief Wybiera pin przycisku na podstawie identyfikatora.
+ * @param id Identyfikator przycisku (`Page`, `Plus`, `Minus`, `Run`).
+ * @return Referencja do pinu GPIO wybranego przycisku (nieznany identyfikator → `Run`).
+ */
 IGpio& Board::button(ButtonId id) {
     switch (id) {
         case ButtonId::Page:

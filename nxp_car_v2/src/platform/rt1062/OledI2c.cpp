@@ -1,3 +1,12 @@
+/**
+ * @file OledI2c.cpp
+ * @brief Implementacja sterownika wyświetlacza OLED SSD1306 (128x64) po I2C.
+ *
+ * W prostych słowach:
+ * Zawiera czcionkę 5x7, sekwencję startową ekranu, bufor tekstu i bufor obrazu.
+ * Pisanie tekstu trafia najpierw do bufora znaków, potem jest rysowane piksel po pikselu
+ * do bufora obrazu, a na końcu wysyłane strona po stronie na wyświetlacz po I2C.
+ */
 #include "kitty/platform/rt1062/OledI2c.hpp"
 
 #include <algorithm>
@@ -7,8 +16,12 @@ namespace kitty::rt1062 {
 
 namespace {
 
-/// Classic 5x7 ASCII font, ASCII 32..126, 5 column bytes per glyph.
-/// Bit 0 of each byte is the top pixel row; 6th column is left blank as spacing.
+/**
+ * @brief Klasyczna czcionka 5x7 dla znaków ASCII 32..126, po 5 bajtów kolumn na znak.
+ *
+ * Bit 0 każdego bajtu to górny wiersz pikseli; szósta kolumna jest pusta jako odstęp
+ * między znakami.
+ */
 constexpr uint8_t kFont5x7[95][5] = {
     {0x00, 0x00, 0x00, 0x00, 0x00}, // ' '
     {0x00, 0x00, 0x5F, 0x00, 0x00}, // '!'
@@ -107,33 +120,44 @@ constexpr uint8_t kFont5x7[95][5] = {
     {0x08, 0x04, 0x08, 0x10, 0x08}, // '~'
 };
 
-/// SSD1306 128x64 initialization sequence.
+/** @brief Sekwencja inicjalizacji wyświetlacza SSD1306 128x64. */
 constexpr uint8_t kOledInitSequence[] = {
-    0xAE,       // display off
-    0x20, 0x00, // horizontal addressing mode
-    0xB0,       // page start address 0
-    0xC8,       // COM scan direction remapped
-    0x00,       // low column 0
-    0x10,       // high column 0
-    0x40,       // display start line 0
-    0x81, 0x7F, // contrast
-    0xA1,       // segment remap
-    0xA6,       // normal (non-inverted) display
-    0xA8, 0x3F, // multiplex ratio 64
-    0xA4,       // display follows RAM
-    0xD3, 0x00, // display offset 0
-    0xD5, 0x80, // clock divide
-    0xD9, 0xF1, // pre-charge period
-    0xDA, 0x12, // COM pins configuration
-    0xDB, 0x40, // VCOMH deselect level
-    0x8D, 0x14, // charge pump on
-    0xAF,       // display on
+    0xAE,       // wyświetlacz wyłączony
+    0x20, 0x00, // tryb adresowania poziomego
+    0xB0,       // początek strony 0
+    0xC8,       // remapowanie kierunku skanowania COM
+    0x00,       // niska kolumna 0
+    0x10,       // wysoka kolumna 0
+    0x40,       // linia startowa ekranu 0
+    0x81, 0x7F, // kontrast
+    0xA1,       // remapowanie segmentów
+    0xA6,       // ekran normalny (nieodwrócony)
+    0xA8, 0x3F, // współczynnik multipleksowania 64
+    0xA4,       // ekran podąża za pamięcią RAM
+    0xD3, 0x00, // przesunięcie ekranu 0
+    0xD5, 0x80, // dzielnik zegara
+    0xD9, 0xF1, // okres pre-charge
+    0xDA, 0x12, // konfiguracja pinów COM
+    0xDB, 0x40, // poziom odcięcia VCOMH
+    0x8D, 0x14, // włączenie pompki ładunkowej
+    0xAF,       // wyświetlacz włączony
 };
 
 } // namespace
 
+/**
+ * @brief Zapisuje magistralę I2C i adres wyświetlacza.
+ * @param bus Referencja do magistrali I2C.
+ * @param i2cAddress 7-bitowy adres wyświetlacza.
+ */
 OledI2c::OledI2c(II2c& bus, uint8_t i2cAddress) : bus_(bus), address_(i2cAddress) {}
 
+/**
+ * @brief Inicjalizuje wyświetlacz: uruchamia I2C, wysyła sekwencję startową, czyści i odświeża ekran.
+ *
+ * W prostych słowach:
+ * Budzi ekran, ustawia jego parametry pracy i pokazuje pusty ekran.
+ */
 void OledI2c::init() {
     bus_.init();
     sendCommands(kOledInitSequence, sizeof(kOledInitSequence));
@@ -141,6 +165,9 @@ void OledI2c::init() {
     show();
 }
 
+/**
+ * @brief Czyści bufor tekstu (spacje) i bufor obrazu (zera) oraz ustawia kursor na początku.
+ */
 void OledI2c::clear() {
     for (auto& row : buffer_) {
         row.fill(' ');
@@ -151,11 +178,24 @@ void OledI2c::clear() {
     row_    = 0;
 }
 
+/**
+ * @brief Ustawia pozycję kursora tekstu z przycięciem do zakresu siatki.
+ * @param column Żądana kolumna (przycinana do 0..20).
+ * @param row Żądany wiersz (przycinany do 0..7).
+ */
 void OledI2c::setCursor(uint8_t column, uint8_t row) {
     column_ = std::min<uint8_t>(column, kColumns - 1);
     row_    = std::min<uint8_t>(row, kRows - 1);
 }
 
+/**
+ * @brief Wpisuje tekst do bufora tekstu od bieżącego kursora.
+ * @param text Tekst zakończony zerem (nullptr jest ignorowany).
+ *
+ * W prostych słowach:
+ * Znak `\n` przenosi kursor na początek następnego wiersza, a zwykłe znaki są dopisywane
+ * po kolei (z zawijaniem po przekroczeniu 21 kolumn).
+ */
 void OledI2c::print(const char* text) {
     if (text == nullptr) return;
     for (const char* p = text; *p != '\0'; ++p) {
@@ -168,6 +208,14 @@ void OledI2c::print(const char* text) {
     }
 }
 
+/**
+ * @brief Zapisuje jeden znak w buforze tekstu na pozycji kursora.
+ * @param c Znak do zapisania.
+ *
+ * W prostych słowach:
+ * Gdy kursor wykroczy za ostatnią kolumnę, sam przeskakuje na początek kolejnego wiersza
+ * (z zawinięciem w dół ekranu).
+ */
 void OledI2c::putChar(char c) {
     if (column_ >= kColumns) {
         column_ = 0;
@@ -177,10 +225,17 @@ void OledI2c::putChar(char c) {
     ++column_;
 }
 
+/**
+ * @brief Rysuje bufor tekstu do bufora obrazu czcionką 5x7.
+ *
+ * W prostych słowach:
+ * Zeruje obraz, a potem dla każdego znaku kopiuje 5 bajtów jego kolumn do właściwego
+ * miejsca na odpowiedniej stronie ekranu (jeden wiersz tekstu = jedna strona 8 pikseli).
+ */
 void OledI2c::renderText() {
     framebuffer_.fill(0);
 
-    // Each text row is exactly one 8-pixel page, so grid row == page.
+    // Każdy wiersz tekstu to dokładnie jedna strona 8 pikseli, więc wiersz siatki == strona.
     for (uint8_t row = 0; row < kRows; ++row) {
         for (uint8_t col = 0; col < kColumns; ++col) {
             const unsigned char ch = static_cast<unsigned char>(buffer_[row][col]);
@@ -191,15 +246,22 @@ void OledI2c::renderText() {
             for (std::size_t gx = 0; gx < 5; ++gx) {
                 framebuffer_[pageOffset + xBase + gx] = glyph[gx];
             }
-            // 6th column stays 0 (character spacing).
+            // Szósta kolumna zostaje zerowa (odstęp między znakami).
         }
     }
 }
 
+/**
+ * @brief Rysuje tekst i wysyła cały bufor obrazu na wyświetlacz strona po stronie.
+ *
+ * W prostych słowach:
+ * Najpierw przerysowuje znaki na piksele, a potem dla każdej z 8 stron ustawia jej adres
+ * i wysyła 128 bajtów danych po I2C.
+ */
 void OledI2c::show() {
     renderText();
 
-    // Page addressing: set page + column, then send 128 data bytes (control byte 0x40).
+    // Adresowanie stronicowe: ustaw stronę + kolumnę, potem wyślij 128 bajtów danych (bajt sterujący 0x40).
     uint8_t data[1 + kWidth];
     data[0] = 0x40;
     for (uint8_t page = 0; page < kRows; ++page) {
@@ -210,14 +272,29 @@ void OledI2c::show() {
     }
 }
 
+/**
+ * @brief Wysyła polecenia do wyświetlacza z bajtem sterującym `0x00`.
+ * @param commands Wskaźnik do bajtów poleceń.
+ * @param length Liczba poleceń do wysłania.
+ * @return `true` przy powodzeniu; `false`, gdy paczka przekracza 64 bajty lub I2C zwróci błąd.
+ *
+ * W prostych słowach:
+ * Dokleja na początek bajt `0x00` („to są polecenia, nie dane”) i wysyła całość jednym
+ * transferem I2C.
+ */
 bool OledI2c::sendCommands(const uint8_t* commands, std::size_t length) {
     uint8_t buffer[64];
     if (length + 1 > sizeof(buffer)) return false;
-    buffer[0] = 0x00; // command stream
+    buffer[0] = 0x00; // strumień poleceń
     std::memcpy(&buffer[1], commands, length);
     return bus_.write(address_, buffer, length + 1);
 }
 
+/**
+ * @brief Zwraca tekst zapisany w jednym wierszu bufora.
+ * @param row Numer wiersza 0..7.
+ * @return Wskaźnik do tekstu wiersza lub `nullptr`, gdy wiersz jest poza zakresem.
+ */
 const char* OledI2c::rowText(uint8_t row) const {
     if (row >= kRows) return nullptr;
     return buffer_[row].data();

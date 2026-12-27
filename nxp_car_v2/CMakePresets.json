@@ -1,0 +1,74 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 25,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "host",
+            "displayName": "Host: simulator + tests (MinGW g++)",
+            "description": "Builds everything with the native compiler; no SDK or ARM toolchain needed.",
+            "generator": "MinGW Makefiles",
+            "binaryDir": "${sourceDir}/build/host",
+            "cacheVariables": {
+                "KITTY_TARGET": "host",
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_COMPILER": "gcc",
+                "CMAKE_CXX_COMPILER": "g++"
+            }
+        },
+        {
+            "name": "host-debug",
+            "displayName": "Host: simulator + tests (Debug)",
+            "inherits": "host",
+            "binaryDir": "${sourceDir}/build/host-debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "rt1062",
+            "displayName": "RT1062: ARM cross-compile (objects only, SDK pending)",
+            "description": "Compiles core, platform and main.cpp with arm-none-eabi-g++. Set KITTY_LINK_FIRMWARE=ON once the MCUXpresso SDK is added (see docs/DRIVERS.md).",
+            "generator": "MinGW Makefiles",
+            "binaryDir": "${sourceDir}/build/rt1062",
+            "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake",
+            "cacheVariables": {
+                "KITTY_TARGET": "rt1062",
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "host",
+            "configurePreset": "host"
+        },
+        {
+            "name": "host-debug",
+            "configurePreset": "host-debug"
+        },
+        {
+            "name": "rt1062",
+            "configurePreset": "rt1062"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "host",
+            "configurePreset": "host",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "host-debug",
+            "configurePreset": "host-debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        }
+    ]
+}

@@ -1,3 +1,13 @@
+/**
+ * @file AppTests.cpp
+ * @brief Testy integracyjne aplikacji — telemetria, menu OLED, przyciski i pełne przejazdy samochodu.
+ *
+ * W prostych słowach:
+ * Sprawdzają całe autko w symulacji „od wejścia do wyjścia”: co leci po UART, jak reaguje menu
+ * i przyciski, jak działa komenda start/stop/reset oraz czy sekwencja zatrzymania przy wzorcu
+ * i przeszkodzie kończy się bezpiecznym zatrzymaniem silnika i wyśrodkowaniem serwa.
+ */
+
 #include "TestFramework.hpp"
 
 #include "kitty/algorithms/PatternDetector.hpp"
@@ -14,6 +24,15 @@ using namespace kitty;
 
 namespace {
 
+/**
+ * @brief Tworzy klatkę toru z dwiema ciemnymi liniami na jasnym tle.
+ * @param leftStart Początkowy indeks lewej linii (domyślnie 28).
+ * @param rightStart Początkowy indeks prawej linii (domyślnie 96).
+ * @return Klatka `LineFrame` z liniami o szerokości 5 pikseli.
+ *
+ * W prostych słowach:
+ * Rysuje prosty obrazek toru używany w testach aplikacji.
+ */
 LineFrame trackFrame(std::size_t leftStart = 28, std::size_t rightStart = 96) {
     LineFrame f{};
     for (auto& v : f) v = 800;
@@ -24,6 +43,11 @@ LineFrame trackFrame(std::size_t leftStart = 28, std::size_t rightStart = 96) {
     return f;
 }
 
+/**
+ * @brief Usuwa końcowe spacje z tekstu (albo zwraca pusty napis dla `nullptr`).
+ * @param text Tekst wejściowy z wiersza OLED.
+ * @return Napis bez końcowych spacji.
+ */
 std::string trimmed(const char* text) {
     if (text == nullptr) return {};
     std::string s(text);
@@ -31,14 +55,36 @@ std::string trimmed(const char* text) {
     return last == std::string::npos ? std::string{} : s.substr(0, last + 1);
 }
 
+/**
+ * @struct RecordingListener
+ * @brief Testowy odbiorca zdarzeń komend (`start`, `stop`, `reset`), który tylko liczy ich wywołania.
+ *
+ * W prostych słowach:
+ * Podstawiany pod telemetrię zamiast prawdziwego auta, żeby sprawdzić, czy komendy z UART
+ * prawidłowo wywołują żądanie startu, stopu lub resetu.
+ */
 struct RecordingListener final : CommandListener {
+    /** @brief Zlicza żądanie startu wyścigu. */
     void onStartRequested() override { ++start; }
+    /** @brief Zlicza żądanie zatrzymania wyścigu. */
     void onStopRequested() override { ++stop; }
+    /** @brief Zlicza żądanie resetu parametrów. */
     void onResetRequested() override { ++reset; }
-    int start = 0, stop = 0, reset = 0;
+    int start = 0, stop = 0, reset = 0; ///< Liczniki odebranych żądań: startu, stopu i resetu.
 };
 
-/// Press and release a button with enough spacing to pass the 150 ms debounce.
+/**
+ * @brief Symuluje naciśnięcie i puszczenie przycisku z odpowiednimi odstępami czasu (debouncing).
+ * @param board Symulowana płyta.
+ * @param menu Obsługiwane menu.
+ * @param id Identyfikator przycisku do wciśnięcia.
+ * @param now Bieżący czas symulacji [ms], aktualizowany o kolejne kroki.
+ *
+ * W prostych słowach:
+ * Zamiast jednego kliknięcia wykonuje pełną sekwencję: czeka 200 ms, wciska przycisk,
+ * po 10 ms odczytuje menu, puszcza przycisk i po kolejnych 10 ms znów odczytuje menu —
+ * dzięki temu przekracza próg 150 ms debouncingu i test widzi jedno poprawne zdarzenie.
+ */
 void tapButton(sim::SimBoard& board, Menu& menu, ButtonId id, uint32_t& now) {
     now += 200;
     board.advanceMs(200);
@@ -55,8 +101,16 @@ void tapButton(sim::SimBoard& board, Menu& menu, ButtonId id, uint32_t& now) {
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Telemetry
+// Telemetria
 // ---------------------------------------------------------------------------
+/**
+ * @brief Sprawdza układ ramki telemetrii, kolejność bajtów i wartości pól po wysłaniu przez UART.
+ *
+ * W prostych słowach:
+ * Buduje ramkę z przykładowymi danymi, wysyła ją przez symulowany UART i sprawdza,
+ * czy na kablu pojawiło się 56 bajtów z właściwym nagłówkiem, timestampem i polami kamer,
+ * a po skopiowaniu z powrotem do struktury wartości się zgadzają.
+ */
 TEST_CASE(telemetry_frame_layout_and_uart_output) {
     sim::SimUart uart;
     Params params;
@@ -91,7 +145,7 @@ TEST_CASE(telemetry_frame_layout_and_uart_output) {
     CHECK_EQ(b[1], 0x55u);
     CHECK_EQ(b[2], 2u);
     CHECK_EQ(b[3], 0x05u);
-    // Timestamp [4..7] little-endian.
+    // Timestamp [4..7] w kolejności little-endian.
     CHECK_EQ(b[4], 0x44u);
     CHECK_EQ(b[5], 0x33u);
     CHECK_EQ(b[6], 0x22u);
@@ -117,22 +171,25 @@ TEST_CASE(telemetry_frame_layout_and_uart_output) {
     CHECK_EQ(decoded.stopStage, 2u);
     CHECK_EQ(decoded.reserved, 0u);
 
-    // Fixed byte offsets of the documented layout.
-    CHECK_EQ(b[24], 2u);    // crossingsA
-    CHECK_EQ(b[25], 1u);    // validA
+    // Stałe przesunięcia bajtów udokumentowanego układu ramki.
+    CHECK_EQ(b[24], 2u);    // pole crossingsA
+    CHECK_EQ(b[25], 1u);    // pole validA
     CHECK_EQ(b[26], 0x00u); // positionB = -3.5f little-endian (0xC0600000)
     CHECK_EQ(b[27], 0x00u);
     CHECK_EQ(b[28], 0x60u);
     CHECK_EQ(b[29], 0xC0u);
-    CHECK_EQ(b[42], 7u);    // crossingsB
-    CHECK_EQ(b[43], 1u);    // validB
-    CHECK_EQ(b[47], 0x3Fu); // throttle = 0.625f high byte
+    CHECK_EQ(b[42], 7u);    // pole crossingsB
+    CHECK_EQ(b[43], 1u);    // pole validB
+    CHECK_EQ(b[47], 0x3Fu); // throttle = 0.625f wysoki bajt
     CHECK_EQ(b[52], 0xD2u); // distanceMm = 1234 (0x04D2)
     CHECK_EQ(b[53], 0x04u);
-    CHECK_EQ(b[54], 2u);    // stopStage
-    CHECK_EQ(b[55], 0u);    // reserved
+    CHECK_EQ(b[54], 2u);    // pole stopStage
+    CHECK_EQ(b[55], 0u);    // pole reserved
 }
 
+/**
+ * @brief Sprawdza mapowanie komend UART na parametry i żądania odbiorcy (start/stop/reset).
+ */
 TEST_CASE(telemetry_uart_commands_map_to_params_and_listener) {
     sim::SimUart uart;
     Params params;
@@ -140,7 +197,7 @@ TEST_CASE(telemetry_uart_commands_map_to_params_and_listener) {
     Telemetry telemetry(uart, params, &listener);
     telemetry.init();
 
-    // Wire: init hooks the RX callback, injecting a byte invokes handleCommand.
+    // Połączenie: init podłącza callback RX, wstrzyknięcie bajtu wywołuje handleCommand.
     uart.injectRx('r');
     uart.injectRx('s');
     uart.injectRx('x');
@@ -205,19 +262,19 @@ TEST_CASE(telemetry_uart_commands_map_to_params_and_listener) {
     uart.injectRx('t');
     CHECK(params.telemetryEnabled == before);
 
-    // Unknown bytes are ignored.
+    // Nieznane bajty są ignorowane.
     uart.injectRx('?');
     uart.injectRx(0x00);
     CHECK_EQ(listener.start, 1);
 
-    // uartEnabled = false ignores every command.
+    // uartEnabled = false ignoruje każdą komendę.
     params.uartEnabled = false;
     uart.injectRx('+');
     uart.injectRx('r');
     CHECK_NEAR(params.targetThrottle, 0.0f, 1e-5f);
     CHECK_EQ(listener.start, 1);
 
-    // Default listener = nullptr must not crash.
+    // Domyślny listener = nullptr nie może się wysypać.
     Telemetry standalone(uart, params);
     standalone.handleCommand('r');
     standalone.handleCommand('+');
@@ -226,6 +283,9 @@ TEST_CASE(telemetry_uart_commands_map_to_params_and_listener) {
 // ---------------------------------------------------------------------------
 // Menu
 // ---------------------------------------------------------------------------
+/**
+ * @brief Sprawdza renderowanie pozycji menu, zmianę wartości parametrów przyciskami i nawigację PAGE po wszystkich 21 pozycjach.
+ */
 TEST_CASE(menu_renders_items_and_adjusts_params) {
     sim::SimBoard board;
     board.init();
@@ -242,14 +302,14 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
 
     uint32_t now = 1000;
 
-    // '+' increases target throttle by 0.05, '-' decreases it.
+    // '+' zwiększa target throttle o 0.05, '-' zmniejsza.
     tapButton(board, menu, ButtonId::Plus, now);
     CHECK_NEAR(params.targetThrottle, 0.65f, 1e-5f);
     CHECK_EQ(trimmed(board.oled().rowText(4)), "0.650");
     tapButton(board, menu, ButtonId::Minus, now);
     CHECK_NEAR(params.targetThrottle, 0.60f, 1e-5f);
 
-    // Clamped at the range limit.
+    // Ograniczenie na krańcu zakresu.
     params.targetThrottle = 0.99f;
     tapButton(board, menu, ButtonId::Plus, now);
     CHECK_NEAR(params.targetThrottle, 1.0f, 1e-5f);
@@ -257,19 +317,19 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK_NEAR(params.targetThrottle, 1.0f, 1e-5f);
     params.targetThrottle = 0.60f;
 
-    // PAGE advances and wraps through all 21 items.
+    // PAGE przechodzi i zawija przez wszystkie 21 pozycji.
     for (uint8_t i = 0; i < 21; ++i) tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "1/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Target throttle");
 
-    // Item 2: Creep throttle (float).
+    // Pozycja 2: Creep throttle (float).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "2/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Creep throttle");
     tapButton(board, menu, ButtonId::Plus, now);
     CHECK_NEAR(params.creepThrottle, 0.30f, 1e-5f);
 
-    // Item 13: Crossings cut (uint8_t, step 1).
+    // Pozycja 13: Crossings cut (uint8_t, krok 1).
     for (int i = 0; i < 11; ++i) tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "13/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Crossings cut");
@@ -278,7 +338,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK_EQ(params.crossingsCut, 1u);
     CHECK_EQ(trimmed(board.oled().rowText(4)), "1");
 
-    // Item 14: Pattern corr thresh (float, step 0.01).
+    // Pozycja 14: Pattern corr thresh (float, krok 0.01).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "14/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Pattern corr thresh");
@@ -286,7 +346,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     tapButton(board, menu, ButtonId::Plus, now);
     CHECK_NEAR(params.patternCorrelationThreshold, 0.59f, 1e-5f);
 
-    // Item 15: Pattern timeout ms (uint32_t, step 100).
+    // Pozycja 15: Pattern timeout ms (uint32_t, krok 100).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "15/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Pattern timeout ms");
@@ -295,7 +355,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK_EQ(params.patternDetectTimeoutMs, 1600u);
     CHECK_EQ(trimmed(board.oled().rowText(4)), "1600");
 
-    // Item 16: Pattern min crosses (uint8_t, step 1).
+    // Pozycja 16: Pattern min crosses (uint8_t, krok 1).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "16/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Pattern min crosses");
@@ -304,7 +364,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK_EQ(params.patternMinCrossings, 6u);
     CHECK_EQ(trimmed(board.oled().rowText(4)), "6");
 
-    // Item 17: Pattern stop (bool).
+    // Pozycja 17: Pattern stop (bool).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "17/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Pattern stop");
@@ -316,7 +376,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK(params.patternStopEnabled);
     CHECK_EQ(trimmed(board.oled().rowText(4)), "[ ON ]");
 
-    // Item 18: Slowdown ms (uint32_t, step 100).
+    // Pozycja 18: Slowdown ms (uint32_t, krok 100).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "18/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Slowdown ms");
@@ -324,7 +384,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     tapButton(board, menu, ButtonId::Plus, now);
     CHECK_EQ(params.slowdownMs, 900u);
 
-    // Item 19: Creep timeout ms (uint32_t, step 100).
+    // Pozycja 19: Creep timeout ms (uint32_t, krok 100).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "19/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Creep timeout ms");
@@ -332,7 +392,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     tapButton(board, menu, ButtonId::Plus, now);
     CHECK_EQ(params.creepTimeoutMs, 3100u);
 
-    // Item 20: Stop distance mm (uint16_t, step 10).
+    // Pozycja 20: Stop distance mm (uint16_t, krok 10).
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "20/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Stop distance mm");
@@ -341,7 +401,7 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK_EQ(params.stopDistanceMm, 160u);
     CHECK_EQ(trimmed(board.oled().rowText(4)), "160");
 
-    // Item 21: Telemetry period ms clamps at 1 ms minimum.
+    // Pozycja 21: Telemetry period ms ogranicza się do minimum 1 ms.
     tapButton(board, menu, ButtonId::Page, now);
     CHECK_EQ(trimmed(board.oled().rowText(0)), "21/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Telemetry period ms");
@@ -354,6 +414,9 @@ TEST_CASE(menu_renders_items_and_adjusts_params) {
     CHECK_EQ(params.telemetryPeriodMs, 6u);
 }
 
+/**
+ * @brief Sprawdza debouncing przycisków, wykrywanie zbocza, żądanie RUN, wyłączanie menu i ponowne włączanie.
+ */
 TEST_CASE(menu_buttons_debounce_edge_detect_and_run_request) {
     sim::SimBoard board;
     board.init();
@@ -362,7 +425,7 @@ TEST_CASE(menu_buttons_debounce_edge_detect_and_run_request) {
               board.button(ButtonId::Minus), board.button(ButtonId::Run), params);
     menu.init();
 
-    // Holding the button is one event, not continuous repeats.
+    // Trzymanie przycisku to jedno zdarzenie, a nie ciągłe powtórzenia.
     board.pressButton(ButtonId::Plus);
     menu.proc(1000);
     CHECK_NEAR(params.targetThrottle, 0.65f, 1e-5f);
@@ -372,56 +435,59 @@ TEST_CASE(menu_buttons_debounce_edge_detect_and_run_request) {
     board.releaseButton(ButtonId::Plus);
     menu.proc(1420);
 
-    // A new press after the debounce window (600 ms since the accepted edge) works.
+    // Nowe naciśnięcie po oknie debouncingu (600 ms od zaakceptowanego zbocza) działa.
     board.pressButton(ButtonId::Plus);
     menu.proc(1600);
     CHECK_NEAR(params.targetThrottle, 0.70f, 1e-5f);
     board.releaseButton(ButtonId::Plus);
     menu.proc(1610);
 
-    // Another quick tap 100 ms after the last accepted press is ignored ...
+    // Kolejne szybkie naciśnięcie 100 ms po ostatnim zaakceptowanym jest ignorowane ...
     board.pressButton(ButtonId::Plus);
     menu.proc(1700);
     CHECK_NEAR(params.targetThrottle, 0.70f, 1e-5f);
     board.releaseButton(ButtonId::Plus);
     menu.proc(1710);
 
-    // ... and a slower tap 160 ms after the last accepted press works.
+    // ... a wolniejsze naciśnięcie 160 ms po ostatnim zaakceptowanym działa.
     board.pressButton(ButtonId::Plus);
     menu.proc(1760);
     CHECK_NEAR(params.targetThrottle, 0.75f, 1e-5f);
     board.releaseButton(ButtonId::Plus);
     menu.proc(1770);
 
-    // Nothing pressed -> no changes.
+    // Nic nie wciśnięte -> brak zmian.
     menu.proc(2000);
     CHECK_NEAR(params.targetThrottle, 0.75f, 1e-5f);
 
-    // RUN requests start, disables the menu and clears the display.
+    // RUN żąda startu, wyłącza menu i czyści ekran.
     CHECK(!menu.consumeRunRequest());
     board.pressButton(ButtonId::Run);
     menu.proc(3000);
     CHECK(menu.consumeRunRequest());
-    CHECK(!menu.consumeRunRequest()); // one-shot
+    CHECK(!menu.consumeRunRequest()); // jednorazowe
     CHECK(!menu.isEnabled());
     CHECK_EQ(trimmed(board.oled().rowText(0)), "");
 
-    // Disabled menu ignores buttons.
+    // Wyłączone menu ignoruje przyciski.
     board.releaseButton(ButtonId::Run);
     board.pressButton(ButtonId::Plus);
     menu.proc(4000);
     CHECK_NEAR(params.targetThrottle, 0.75f, 1e-5f);
     board.releaseButton(ButtonId::Plus);
 
-    // Re-enabling renders again and accepts input after init-like reset.
+    // Ponowne włączenie znów rysuje ekran i przyjmuje dane wejściowe.
     menu.enable();
     CHECK(menu.isEnabled());
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Target throttle");
 }
 
 // ---------------------------------------------------------------------------
-// Car — full simulated run
+// Car — pełny symulowany przejazd
 // ---------------------------------------------------------------------------
+/**
+ * @brief Sprawdza start auta w menu, brak uruchomionego silnika i wysyłanie telemetrii w stanie spoczynku.
+ */
 TEST_CASE(car_boots_into_menu_and_pair_with_hardware_hal) {
     sim::SimBoard board;
     Car car{board};
@@ -431,32 +497,35 @@ TEST_CASE(car_boots_into_menu_and_pair_with_hardware_hal) {
     CHECK(!board.simMotor().enabled());
     CHECK_EQ(trimmed(board.oled().rowText(0)), "1/21");
 
-    // Idle loop: no camera data, telemetry still flows at 20 ms period.
+    // Pętla spoczynku: brak danych z kamery, telemetria i tak leci co 20 ms.
     board.simUart().clearTx();
     for (int i = 0; i < 5; ++i) {
         board.advanceMs(10);
         car.proc();
     }
-    // proc() at t = 10, 20, 30, 40, 50 -> telemetry at 20 and 40 (2 frames).
+    // proc() w t = 10, 20, 30, 40, 50 -> telemetria w 20 i 40 (2 ramki).
     CHECK_EQ(board.simUart().tx().size(), 2u * 56u);
     CHECK(!board.simCamera(CameraSlot::A).isFrameReady());
 }
 
+/**
+ * @brief Sprawdza pełny przejazd: start przyciskiem RUN, jazdę po prostej, telemetrię, komendy UART, stop i reset.
+ */
 TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     sim::SimBoard board;
     Car car{board};
     car.init();
 
-    // Start with the RUN button.
+    // Start przyciskiem RUN.
     board.pressButton(ButtonId::Run);
     board.advanceMs(10);
     car.proc();
     CHECK(car.isRunning());
     CHECK(board.simMotor().enabled());
     CHECK(board.led().outputLevel());
-    CHECK_EQ(trimmed(board.oled().rowText(0)), ""); // menu hidden during the race
+    CHECK_EQ(trimmed(board.oled().rowText(0)), ""); // menu ukryte podczas wyścigu
 
-    // Drive on a straight track for 1.2 s. Simulated time advances by 10 ms per loop.
+    // Jazda po prostej przez 1.2 s. Czas symulacji przesuwa się o 10 ms na pętlę.
     const LineFrame straight = trackFrame(28, 96);
     board.simUart().clearTx();
     for (int i = 0; i < 120; ++i) {
@@ -476,7 +545,7 @@ TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     CHECK(car.fusion().snapshot(CameraSlot::A).position >= 0.0f);
     CHECK_NEAR(car.fusion().snapshot(CameraSlot::A).position, 0.0f, 0.1f);
 
-    // Telemetry: ~60 frames over 1.2 s. Check the last frame in detail.
+    // Telemetria: ~60 ramek w 1.2 s. Sprawdź dokładnie ostatnią ramkę.
     const std::vector<uint8_t>& tx = board.simUart().tx();
     CHECK(tx.size() >= 55u * 56u);
     CHECK_EQ(tx.size() % 56u, 0u);
@@ -485,29 +554,29 @@ TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     CHECK_EQ(tx[2], 2u);
     TelemetryFrame frame{};
     std::memcpy(&frame, &tx[tx.size() - sizeof(TelemetryFrame)], sizeof(frame));
-    CHECK_EQ(frame.flags & 0x01u, 0x01u); // running
-    CHECK_EQ(frame.flags & 0x02u, 0x00u); // no stop sequence active
-    CHECK_EQ(frame.flags & 0x04u, 0x00u); // not stopped
+    CHECK_EQ(frame.flags & 0x01u, 0x01u); // jedzie
+    CHECK_EQ(frame.flags & 0x02u, 0x00u); // brak aktywnej sekwencji zatrzymania
+    CHECK_EQ(frame.flags & 0x04u, 0x00u); // nie zatrzymano
     CHECK_EQ(frame.validA, 1u);
     CHECK_EQ(frame.crossingsA, 4u);
     CHECK_NEAR(frame.filteredPositionA, 1.7f, 0.05f);
-    CHECK_NEAR(frame.correlationA, 0.0f, 1e-5f); // flat template-less scene -> no match
+    CHECK_NEAR(frame.correlationA, 0.0f, 1e-5f); // płaska scena bez szablonu -> brak dopasowania
     CHECK_NEAR(frame.throttle, expectedThrottle, 2e-3f);
     CHECK_NEAR(frame.steering, expectedSteering, 2e-3f);
     CHECK_EQ(frame.distanceMm, 0xFFFFu);
     CHECK_EQ(frame.stopStage, 0u);
     CHECK_EQ(frame.timestampMs, 1210u);
 
-    // A second camera frame (vertical, slot B) is processed independently.
+    // Druga klatka kamery (pionowa, gniazdo B) jest przetwarzana niezależnie.
     board.injectFrame(CameraSlot::B, trackFrame(44, 112));
     board.advanceMs(10);
     car.proc();
     CHECK(car.fusion().snapshot(CameraSlot::B).valid);
     CHECK_NEAR(car.fusion().snapshot(CameraSlot::B).position, 16.0f, 0.5f);
-    // ... but steering keeps using the horizontal camera A.
+    // ... ale skręcanie nadal korzysta z poziomej kamery A.
     CHECK_NEAR(board.simServo().position(), expectedSteering, 2e-3f);
 
-    // UART: tune target throttle live while driving ('+' x3 -> 0.75).
+    // UART: strojenie target throttle na żywo podczas jazdy ('+' x3 -> 0.75).
     for (int i = 0; i < 3; ++i) {
         board.injectUart('+');
         board.advanceMs(5);
@@ -515,7 +584,7 @@ TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     }
     CHECK_NEAR(car.params().targetThrottle, 0.75f, 1e-5f);
 
-    // UART 's' stops the car.
+    // UART 's' zatrzymuje auto.
     board.injectUart('s');
     board.advanceMs(10);
     car.proc();
@@ -525,7 +594,7 @@ TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     CHECK_NEAR(board.simServo().position(), 0.0f, 1e-6f);
     CHECK(!board.led().outputLevel());
 
-    // UART 'x' restores defaults and re-opens the menu.
+    // UART 'x' przywraca ustawienia domyślne i ponownie otwiera menu.
     board.injectUart('x');
     board.advanceMs(10);
     car.proc();
@@ -534,7 +603,7 @@ TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     CHECK_EQ(trimmed(board.oled().rowText(0)), "1/21");
     CHECK_EQ(trimmed(board.oled().rowText(2)), "Target throttle");
 
-    // UART 'r' starts a race from the keyboard.
+    // UART 'r' uruchamia wyścig z klawiatury.
     board.injectUart('r');
     board.advanceMs(10);
     car.proc();
@@ -543,19 +612,22 @@ TEST_CASE(car_full_race_start_drive_telemetry_uart_stop_reset) {
     CHECK_EQ(trimmed(board.oled().rowText(0)), "");
 }
 
+/**
+ * @brief Sprawdza sekwencję zatrzymania po wzorcu z użyciem czujnika ultradźwiękowego oraz flagi telemetrii.
+ */
 TEST_CASE(car_pattern_stop_sequence_with_ultrasonic_and_telemetry_flags) {
     sim::SimBoard board;
     Car car{board};
     car.init();
     car.params().patternDetectTimeoutMs = 0;
-    car.params().patternMinCrossings     = 4; // the built-in template has 4 crossings at its own mean
+    car.params().patternMinCrossings     = 4; // wbudowany szablon ma 4 przejścia przy własnej średniej
 
     board.injectUart('r');
     board.advanceMs(10);
-    car.proc(); // start at t = 10
+    car.proc(); // start w t = 10
     CHECK(car.isRunning());
 
-    // Frame equal to the built-in pattern template -> strong correlation.
+    // Klatka równa wbudowanemu szablonowi wzorca -> silna korelacja.
     LineFrame pattern{};
     const auto& tmpl = PatternDetector::defaultTemplate();
     for (std::size_t i = 0; i < kLineCameraPixels; ++i) {
@@ -566,18 +638,18 @@ TEST_CASE(car_pattern_stop_sequence_with_ultrasonic_and_telemetry_flags) {
     board.injectFrame(CameraSlot::A, pattern);
     board.advanceMs(10);
     car.proc();
-    CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 1u); // Slowing
+    CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 1u); // Slowing (zwalnianie)
     CHECK(car.fusion().correlation(CameraSlot::A) > 0.58f);
 
-    // Let the Slowdown stage elapse (800 ms) -> Creeping at creep throttle.
+    // Niech minie etap Slowdown (800 ms) -> Creeping przy creepThrottle.
     for (int i = 0; i < 85; ++i) {
         board.advanceMs(10);
         car.proc();
     }
-    CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 2u); // Creeping
+    CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 2u); // Creeping (czołganie)
     CHECK_NEAR(board.simMotor().power(), car.params().creepThrottle, 1e-2f);
 
-    // Telemetry flags during the stop sequence: running + pattern active.
+    // Flagi telemetrii podczas sekwencji zatrzymania: jedzie + aktywny wzorzec.
     {
         std::vector<uint8_t> tx = board.simUart().tx();
         TelemetryFrame f{};
@@ -587,12 +659,12 @@ TEST_CASE(car_pattern_stop_sequence_with_ultrasonic_and_telemetry_flags) {
         CHECK_NEAR(f.correlationA, car.fusion().correlation(CameraSlot::A), 1e-6f);
     }
 
-    // Ultrasonic reports an obstacle within stopDistanceMm -> final stop.
-    // (20 ms step so a fresh telemetry frame is emitted in the same cycle.)
+    // Czujnik zgłasza przeszkodę w granicach stopDistanceMm -> końcowy stop.
+    // (krok 20 ms, żeby w tym samym cyklu wysłać świeżą ramkę telemetrii.)
     board.injectDistance(100);
     board.advanceMs(20);
     car.proc();
-    CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 3u); // Stopped
+    CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 3u); // Stopped (zatrzymany)
     CHECK_NEAR(board.simMotor().power(), 0.0f, 1e-6f);
     CHECK_NEAR(board.simServo().position(), 0.0f, 1e-6f);
     CHECK_NEAR(car.drive().output().throttle, 0.0f, 1e-6f);
@@ -600,12 +672,12 @@ TEST_CASE(car_pattern_stop_sequence_with_ultrasonic_and_telemetry_flags) {
         std::vector<uint8_t> tx = board.simUart().tx();
         TelemetryFrame f{};
         std::memcpy(&f, &tx[tx.size() - sizeof(TelemetryFrame)], sizeof(f));
-        CHECK_EQ(f.flags & 0x04u, 0x04u); // final stop flag
+        CHECK_EQ(f.flags & 0x04u, 0x04u); // flaga końcowego stopu
         CHECK_EQ(f.stopStage, 3u);
         CHECK_EQ(f.distanceMm, 100u);
     }
 
-    // Stays stopped; a new race via 'r' resets the sequence.
+    // Pozostaje zatrzymane; nowy wyścig przez 'r' resetuje sekwencję.
     for (int i = 0; i < 10; ++i) {
         board.advanceMs(10);
         car.proc();
@@ -617,12 +689,15 @@ TEST_CASE(car_pattern_stop_sequence_with_ultrasonic_and_telemetry_flags) {
     CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 0u);
 }
 
+/**
+ * @brief Sprawdza zatrzymanie po wzorcu bez echa z czujnika — po przekroczeniu czasu czołgania auto staje.
+ */
 TEST_CASE(car_pattern_stop_without_ultrasonic_times_out) {
     sim::SimBoard board;
     Car car{board};
     car.init();
     car.params().patternDetectTimeoutMs = 0;
-    car.params().patternMinCrossings     = 4; // the built-in template has 4 crossings at its own mean
+    car.params().patternMinCrossings     = 4; // wbudowany szablon ma 4 przejścia przy własnej średniej
     car.params().slowdownMs         = 100;
     car.params().creepTimeoutMs     = 200;
 
@@ -640,7 +715,7 @@ TEST_CASE(car_pattern_stop_without_ultrasonic_times_out) {
     car.proc();
     CHECK_EQ(static_cast<uint8_t>(car.drive().stopper().stage()), 1u);
 
-    // No echo ever: Slowing (100 ms) -> Creeping -> timeout (200 ms) -> Stopped.
+    // Nigdy nie ma echa: Slowing (100 ms) -> Creeping -> timeout (200 ms) -> Stopped.
     for (int i = 0; i < 35; ++i) {
         board.advanceMs(10);
         car.proc();

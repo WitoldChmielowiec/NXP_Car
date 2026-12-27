@@ -1,12 +1,12 @@
-// Host simulator demo for NXP_Car v2.
-//
-// Runs the complete firmware (Car + all algorithms) against SimBoard on a
-// procedural track:
-//   0.0 .. 1.5 s  straight -> throttle ramps up, steering trims to mounting offset
-//   1.5 .. 3.5 s  chicane  -> line shifts left/right, corner slowdown and steering
-//   3.5 s         pattern -> built-in stop template appears, two-stage stop sequence
-//   4.5 s         obstacle within stopDistanceMm -> final stop
-// Prints a state line every 250 ms and the decoded telemetry frame at the end.
+/**
+ * @file sim_main.cpp
+ * @brief Demo symulatora hostowego NXP_Car v2 — pełny firmware na symulowanej płycie i proceduralnym torze.
+ *
+ * W prostych słowach:
+ * Ten plik uruchamia całe oprogramowanie autka na komputerze zamiast na mikrokontrolerze.
+ * Odtwarza prosty scenariusz jazdy (prosta, slalom, wzorzec stopu, przeszkoda) i pokazuje
+ * w konsoli, jak reagują algorytmy oraz co leci przez UART.
+ */
 
 #include "kitty/app/Car.hpp"
 #include "kitty/algorithms/PatternDetector.hpp"
@@ -20,11 +20,22 @@ namespace {
 
 using namespace kitty;
 
+/**
+ * @brief Tworzy syntetyczną klatkę kamery z dwiema ciemnymi liniami na jasnym tle.
+ * @param trackOffset Przesunięcie obu linii względem pozycji bazowej [px].
+ * @param floorLevel Poziom jasności tła (domyślnie 800).
+ * @param lineLevel Poziom jasności linii (domyślnie 100).
+ * @return Gotowa klatka `LineFrame` do wstrzyknięcia do kamery.
+ *
+ * W prostych słowach:
+ * Rysuje obrazek toru: jasne „podłoże” i dwa ciemne paski (lewy i prawy) przesunięte
+ * o podaną wartość, żeby symulować prostą jazdę lub slalom.
+ */
 LineFrame makeTrackFrame(float trackOffset, float floorLevel = 800.0f, float lineLevel = 100.0f) {
     LineFrame frame{};
     frame.fill(static_cast<uint16_t>(floorLevel));
 
-    // Two dark lines, base positions [28..32] and [96..100], shifted by trackOffset.
+    // Dwie ciemne linie, pozycje bazowe [28..32] i [96..100], przesunięte o trackOffset.
     const int leftBase  = 28 + static_cast<int>(std::lround(trackOffset));
     const int rightBase = 96 + static_cast<int>(std::lround(trackOffset));
     for (int i = 0; i < 5; ++i) {
@@ -38,6 +49,14 @@ LineFrame makeTrackFrame(float trackOffset, float floorLevel = 800.0f, float lin
     return frame;
 }
 
+/**
+ * @brief Tworzy klatkę kamery odpowiadającą wbudowanemu szablonowi wzorca stopu.
+ * @return Klatka `LineFrame` wypełniona wartościami `PatternDetector::defaultTemplate()`.
+ *
+ * W prostych słowach:
+ * Podaje kamerze dokładnie ten obraz, którego algorytm szuka jako znaku stopu,
+ * żeby wywołać sekwencję zatrzymania auta.
+ */
 LineFrame makePatternFrame() {
     LineFrame frame{};
     const auto& tmpl = PatternDetector::defaultTemplate();
@@ -47,6 +66,11 @@ LineFrame makePatternFrame() {
     return frame;
 }
 
+/**
+ * @brief Zamienia etap zatrzymania na czytelną nazwę tekstową.
+ * @param stage Etap `ObstacleStopper::Stage`.
+ * @return Nazwa etapu (`Inactive`, `Slowing`, `Creeping`, `Stopped`) lub `?`.
+ */
 const char* stageName(ObstacleStopper::Stage stage) {
     switch (stage) {
         case ObstacleStopper::Stage::Inactive: return "Inactive";
@@ -59,12 +83,25 @@ const char* stageName(ObstacleStopper::Stage stage) {
 
 } // namespace
 
+/**
+ * @brief Punkt wejścia hostowego demo symulatora NXP_Car v2.
+ * @return `0`, jeśli auto zatrzymało się przy przeszkodzie; `1` w przeciwnym razie.
+ *
+ * W prostych słowach:
+ * Uruchamia kompletny firmware (Car i wszystkie algorytmy) na symulowanej płycie `SimBoard`
+ * i przejeżdża po proceduralnym torze:
+ *   0.0 .. 1.5 s  prosty -> gaz narasta, skręt kompensuje offset montażu
+ *   1.5 .. 3.5 s  slalom -> linia przesuwa się w lewo/prawo, zwalnianie w zakrętach i skręcanie
+ *   3.5 s         wzorzec -> pojawia się wbudowany szablon stopu, dwuetapowe zatrzymanie
+ *   4.5 s         przeszkoda w granicach `stopDistanceMm` -> końcowy stop
+ * Co 250 ms wypisuje wiersz stanu, a na końcu zdekodowaną ramkę telemetrii.
+ */
 int main() {
     sim::SimBoard board;
     Car           car{board};
     car.init();
-    // The built-in template has 4 crossings at its own mean brightness, so the
-    // demo lowers the minimum (a tuning value, normally set in Params/menu).
+    // Wbudowany szablon ma 4 przejścia przy własnej średniej jasności, więc demo obniża minimum
+    // (to parametr strojenia, zwykle ustawiany w Params/menu).
     car.params().patternMinCrossings = 4;
 
     std::printf("== NXP_Car v2 host simulator ==\n");
@@ -76,29 +113,29 @@ int main() {
     std::printf(" t[ms]  pos[px]  thr    steer   stage     notes\n");
     std::printf("-------------------------------------------------------------\n");
 
-    // Start the race over the UART command interface.
+    // Uruchom wyścig komendą przez interfejs UART.
     board.injectUart('r');
     board.advanceMs(10);
     car.proc();
 
-    board.simUart().clearTx(); // drop the telemetry frame from the start cycle
+    board.simUart().clearTx(); // odrzuć ramkę telemetrii z cyklu startowego
 
-    for (int step = 0; step < 600; ++step) { // 6 s simulated time, 10 ms steps
+    for (int step = 0; step < 600; ++step) { // 6 s symulowanego czasu, kroki co 10 ms
         const uint32_t tMs = board.clock().millis();
         const float    t   = static_cast<float>(tMs) / 1000.0f;
 
         if (t < 1.5f) {
             board.injectFrame(CameraSlot::A, makeTrackFrame(0.0f));
         } else if (t < 3.5f) {
-            // Chicane: +/-14 px sine between 1.5 s and 3.5 s.
+            // Slalom: sinus +/-14 px między 1.5 s a 3.5 s.
             const float offset = 14.0f * std::sin((t - 1.5f) * 3.14159f * 1.5f);
             board.injectFrame(CameraSlot::A, makeTrackFrame(offset));
         } else if (t < 3.7f) {
             board.injectFrame(CameraSlot::A, makePatternFrame());
         }
-        // After 3.7 s no new frames: the car keeps using the last valid position.
+        // Po 3.7 s nie ma nowych klatek: auto dalej korzysta z ostatniej poprawnej pozycji.
 
-        // Obstacle appears at 4.5 s while the car is creeping.
+        // Przeszkoda pojawia się o 4.5 s, gdy auto się czołga.
         if (t >= 4.5f && t < 4.51f) board.injectDistance(110);
 
         board.advanceMs(10);
@@ -116,7 +153,7 @@ int main() {
         }
     }
 
-    // Decode the last telemetry frame that went out over UART.
+    // Zdekoduj ostatnią ramkę telemetrii, która wyszła przez UART.
     const std::vector<uint8_t>& tx = board.simUart().tx();
     if (tx.size() >= sizeof(TelemetryFrame)) {
         TelemetryFrame frame{};
