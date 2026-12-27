@@ -1,4 +1,122 @@
-<!-- NEXT -->
+# NXP_Car v2 — Firmware autonomicznego bolidu `KnightRider::Kitty` (NXP Cup)
+
+> Oprogramowanie wbudowane (bare-metal C++20) nowej generacji dla przeprojektowanego samochodu wyścigowego `KnightRider::Kitty` v2 na mikrokontrolerze **NXP MIMXRT1062DVJ6B** (ARM Cortex-M7, 1 MB RAM, zewnętrzna pamięć W25Q64) przygotowanego na zawody **NXP Cup**.
+
+To jest **czysty rewrite** firmware'u z wydzielonymi, przenośnymi warstwami: aplikacją (`Car`, `Menu`, `Telemetry`), algorytmami widzenia i sterowania, interfejsami HAL oraz platformą sprzętową RT1062 i symulatorem hostowym. W przeciwieństwie do starej wersji z katalogu głównego repozytorium (MKV58F1M0VLQ24), **projekt nie zawiera żadnego kodu producenta** (MCUXpresso SDK, CMSIS, pliki generowane przez Config Tools). Warstwa peryferiów RT1062 to czytelne zaślepki z dokumentacją w [docs/DRIVERS.md](docs/DRIVERS.md), a cała logika powyżej HAL działa i jest testowana na komputerze.
+
+Nowa mechanika i elektronika to: **jeden silnik szczotkowy** napędzający oba tylne koła (bez enkodera), **serwo kierownicy**, **dwie kamery liniowe 128 px**, **wyświetlacz OLED SSD1306 na I2C** (zastępuje wyświetlacz 7-segmentowy), opcjonalny czujnik ultradźwiękowy **HC-SR04** oraz zupełnie nowa płyta PCB. Wszystkie własne pliki C++ zawierają polskie komentarze Doxygen z blokiem **`W prostych słowach:`**, który streszcza działanie danego pliku.
+
+---
+
+## Spis treści
+
+1. [O projekcie](#o-projekcie)
+2. [Jak zacząć? (przewodnik po repozytorium)](#jak-zacząć-przewodnik-po-repozytorium)
+3. [Najważniejsze możliwości](#najważniejsze-możliwości)
+4. [Architektura systemu](#architektura-systemu)
+   - [Przebieg pojedynczego cyklu sterowania](#przebieg-pojedynczego-cyklu-sterowania)
+   - [Podział bibliotek CMake](#podział-bibliotek-cmake)
+5. [Struktura katalogów i tabela najważniejszych plików](#struktura-katalogów-i-tabela-najważniejszych-plików)
+6. [Platforma sprzętowa, pamięć i mapa pinów](#platforma-sprzętowa-pamięć-i-mapa-pinów)
+7. [Głęboki opis podsystemów i algorytmów](#głęboki-opis-podsystemów-i-algorytmów)
+   - [Śledzenie linii (`LineTracker`)](#śledzenie-linii-linetracker)
+   - [Detekcja wzorca (`PatternDetector`)](#detekcja-wzorca-patterndetector)
+   - [Fuzja kamer (`CameraFusion`)](#fuzja-kamer-camerafusion)
+   - [Sterowanie jazdą i dwuetapowe zatrzymanie (`DriveController`, `ObstacleStopper`)](#sterowanie-jazdą-i-dwuetapowe-zatrzymanie-drivecontroller-obstaclestopper)
+   - [Regulator `Pid`](#regulator-pid)
+   - [Silnik, serwo i wyświetlacz OLED](#silnik-serwo-i-wyświetlacz-oled)
+   - [HAL, platforma RT1062 i symulator](#hal-platforma-rt1062-i-symulator)
+8. [Centralna konfiguracja parametrów (`Params`)](#centralna-konfiguracja-parametrów-params)
+9. [Menu pokładowe na wyświetlaczu OLED (`Menu`)](#menu-pokładowe-na-wyświetlaczu-oled-menu)
+10. [Telemetria binarna i zdalne sterowanie przez UART](#telemetria-binarna-i-zdalne-sterowanie-przez-uart)
+    - [Ramka telemetryczna wersji 2 (56 bajtów)](#ramka-telemetryczna-wersji-2-56-bajtów)
+    - [Komendy jednobajtowe](#komendy-jednobajtowe)
+11. [Budowanie, symulator i cross-kompilacja RT1062](#budowanie-symulator-i-cross-kompilacja-rt1062)
+    - [VS Code (CMake Tools) i presety](#vs-code-cmake-tools-i-presety)
+    - [Build hosta, symulator i ręczne polecenia](#build-hosta-symulator-i-ręczne-polecenia)
+    - [Cross-kompilacja na RT1062](#cross-kompilacja-na-rt1062)
+12. [Testy jednostkowe (host)](#testy-jednostkowe-host)
+13. [Co jest gotowe, a co jest zaślepione](#co-jest-gotowe-a-co-jest-zaślepione)
+14. [Strojenie i pierwsze uruchomienie](#strojenie-i-pierwsze-uruchomienie)
+15. [Znane niuanse, usterki i dług techniczny](#znane-niuanse-usterki-i-dług-techniczny)
+16. [Kierunki dalszego rozwoju](#kierunki-dalszego-rozwoju)
+
+---
+
+## O projekcie
+
+**NXP_Car v2** to kompletny firmware sterujący autonomicznym modelem samochodu w skali zawodów **NXP Cup**. Zadaniem pojazdu jest płynne pokonanie zamkniętego toru wyznaczonego liniami na podłożu, rozpoznanie specjalnego wzorca (np. strefa stopu/mety) oraz bezpieczne zatrzymanie przed przeszkodą z wykorzystaniem opcjonalnego czujnika ultradźwiękowego.
+
+Projekt działa w trybie **bare-metal** (bez RTOS). Kod jest podzielony na cztery wyraźne warstwy:
+
+- **Aplikacja** (`include/kitty/app/`, `src/app/`) — orkiestracja `Car`, menu `Menu` na OLED i telemetria `Telemetry`.
+- **Algorytmy** (`include/kitty/algorithms/`, `src/algorithms/`) — przenośne przetwarzanie obrazu z kamer liniowych, detekcja wzorca, fuzja kamer oraz sterowanie napędem i sekwencją zatrzymania.
+- **HAL** (`include/kitty/hal/`) — czyste wirtualne interfejsy (`IBoard`, `IClock`, `IGpio`, `IPwm`, `II2c`, `IMotor`, `IServo`, `IDisplay`, `ILineCamera`, `IUltrasonic`, `IUart`). Aplikacja nie zna żadnego rejestru mikrokontrolera.
+- **Platforma** — implementacja HAL dla **RT1062** (`include/kitty/platform/rt1062/`, `src/platform/rt1062/`) oraz symulator hosta `SimBoard` (`include/kitty/platform/sim/`, `src/platform/sim/`).
+
+Dzięki takiemu podziałowi ta sama aplikacja i te same algorytmy działają na komputerze (symulator + testy jednostkowe) i na docelowym mikrokontrolerze po podmianie obiektu `IBoard`. Stara wersja firmware'u dla MKV58 w katalogu głównym repozytorium pozostaje nietknięta i służy wyłącznie jako referencja.
+
+---
+
+## Jak zacząć? (przewodnik po repozytorium)
+
+Kod w `nxp_car_v2/` jest niewielki i celowo ułożony warstwowo. Wszystkie własne pliki mają polskie komentarze Doxygen z blokiem **`W prostych słowach:`**, który w kilku zdaniach tłumaczy ich rolę.
+
+Poniższa kolejność pozwala szybko zrozumieć cały projekt — od ogółu do szczegółów:
+
+### Krok 1 — Zobacz, gdzie program się zaczyna i jak jest złożony
+
+1. [src/main.cpp](src/main.cpp) — zaledwie kilka linii. Pokazuje cały cykl życia programu: utworzenie płytki `rt1062::Board`, obiektu `Car`, jednorazowy `car.init()` i nieskończoną pętlę `car.proc()`.
+2. [include/kitty/Params.hpp](include/kitty/Params.hpp) — „panel ustawień” bolidu. Świetny na start, bo od razu widać wszystkie parametry jazdy, kamery, wzorca, zatrzymania i telemetrii oraz ich wartości domyślne.
+3. [include/kitty/app/Car.hpp](include/kitty/app/Car.hpp) i [src/app/Car.cpp](src/app/Car.cpp) — główny „dyrygent” samochodu. Najpierw przejrzyj `init()` (co się uruchamia) i `proc()` (kolejność: komendy UART → menu → kamery → sterowanie → telemetria); metody `start()`, `stop()` i `reset()` pokazują pełny cykl przejazdu.
+
+### Krok 2 — Zrozum „mózg” jazdy (algorytmy)
+
+4. [include/kitty/algorithms/LineTracker.hpp](include/kitty/algorithms/LineTracker.hpp) i [src/algorithms/LineTracker.cpp](src/algorithms/LineTracker.cpp) — „oko jednej kamery”: z 128 próbek jasności wyznacza środek toru, filtruje pozycję i klatkę oraz zlicza przejścia ciemne/jasne.
+5. [include/kitty/algorithms/PatternDetector.hpp](include/kitty/algorithms/PatternDetector.hpp) i [src/algorithms/PatternDetector.cpp](src/algorithms/PatternDetector.cpp) — rozpoznawanie wzorca stopu przez korelację Pearsona, z blokadą startową i wyzwalaniem zboczem.
+6. [include/kitty/algorithms/CameraFusion.hpp](include/kitty/algorithms/CameraFusion.hpp) i [src/algorithms/CameraFusion.cpp](src/algorithms/CameraFusion.cpp) — jak dwie kamery łączą się w jeden wynik: wybór kamery prowadzącej (preferowana pozioma) i zbieranie zdarzeń wzorca z obu kamer.
+7. [include/kitty/algorithms/DriveController.hpp](include/kitty/algorithms/DriveController.hpp) i [src/algorithms/DriveController.cpp](src/algorithms/DriveController.cpp) — „kierowca”: zamiana pozycji toru na kąt serwa i moc silnika, zwalnianie w zakrętach, rampa gazu.
+8. [include/kitty/algorithms/ObstacleStopper.hpp](include/kitty/algorithms/ObstacleStopper.hpp) i [src/algorithms/ObstacleStopper.cpp](src/algorithms/ObstacleStopper.cpp) — dwuetapowe zatrzymanie po wzorcu i przed przeszkodą (maszyna stanów `Inactive → Slowing → Creeping → Stopped`).
+9. [include/kitty/algorithms/Pid.hpp](include/kitty/algorithms/Pid.hpp) i [src/algorithms/Pid.cpp](src/algorithms/Pid.cpp) — mały, samodzielny regulator PID z anty-windup (obecnie nieużywany w pętli jazdy, bo nowy napęd nie ma enkodera; gotowy do przyszłego sterowania prędkością).
+
+### Krok 3 — Sprawdź sterowanie fizycznym sprzętem i interfejsy
+
+Gdy wiesz już *co* robi auto, możesz zajrzeć *jak* rozmawia z elektroniką — wybierz tylko te elementy, które Cię interesują:
+
+- **HAL (kontrakty sprzętowe)**: [include/kitty/hal/IBoard.hpp](include/kitty/hal/IBoard.hpp) oraz pozostałe interfejsy `I*.hpp` w [include/kitty/hal/](include/kitty/hal/). To one definiują, co musi umieć każda płytka.
+- **Płytka RT1062**: [include/kitty/platform/rt1062/Board.hpp](include/kitty/platform/rt1062/Board.hpp), [src/platform/rt1062/Board.cpp](src/platform/rt1062/Board.cpp) i [include/kitty/platform/rt1062/Pins.hpp](include/kitty/platform/rt1062/Pins.hpp) — kompletowanie peryferiów i mapa pinów (na razie tylko OLED jest potwierdzony).
+- **Ruch**: [include/kitty/platform/rt1062/Motor.hpp](include/kitty/platform/rt1062/Motor.hpp) + [src/platform/rt1062/Motor.cpp](src/platform/rt1062/Motor.cpp), [include/kitty/platform/rt1062/Servo.hpp](include/kitty/platform/rt1062/Servo.hpp) + [src/platform/rt1062/Servo.cpp](src/platform/rt1062/Servo.cpp).
+- **Wyświetlacz**: [include/kitty/platform/rt1062/OledI2c.hpp](include/kitty/platform/rt1062/OledI2c.hpp) + [src/platform/rt1062/OledI2c.cpp](src/platform/rt1062/OledI2c.cpp) — kompletny sterownik SSD1306 (inicjalizacja, czcionka 5×7, bufor 1024 B, wysyłanie stron po I2C).
+- **Menu i telemetria**: [include/kitty/app/Menu.hpp](include/kitty/app/Menu.hpp) + [src/app/Menu.cpp](src/app/Menu.cpp), [include/kitty/app/Telemetry.hpp](include/kitty/app/Telemetry.hpp) + [src/app/Telemetry.cpp](src/app/Telemetry.cpp).
+- **Symulator hosta**: [include/kitty/platform/sim/SimBoard.hpp](include/kitty/platform/sim/SimBoard.hpp) i [src/platform/sim/SimBoard.cpp](src/platform/sim/SimBoard.cpp) — pokazuje, jak zaimplementować `IBoard` bez prawdziwego sprzętu.
+- **Zaślepki peryferiów RT1062**: `SystemClock`, `Gpio`, `Pwm`, `Uart`, `Lpi2c`, `LineScanCamera`, `Ultrasonic` w `src/platform/rt1062/` — na początku wystarczy przejrzeć ich nagłówki; plan implementacji znajduje się w [docs/DRIVERS.md](docs/DRIVERS.md).
+
+### Krok 4 — Testy, symulator i budowanie
+
+- Symulacja całego firmware'u: [sim/sim_main.cpp](sim/sim_main.cpp) (program `nxp_car_sim`).
+- Testy jednostkowe i integracyjne: [tests/AlgoTests.cpp](tests/AlgoTests.cpp), [tests/AppTests.cpp](tests/AppTests.cpp), [tests/PlatformTests.cpp](tests/PlatformTests.cpp) oraz lekki framework [tests/TestFramework.hpp](tests/TestFramework.hpp).
+- Budowanie i integracja sprzętu: [CMakeLists.txt](CMakeLists.txt) → [CMakePresets.json](CMakePresets.json) → [cmake/arm-none-eabi.cmake](cmake/arm-none-eabi.cmake) → [docs/DRIVERS.md](docs/DRIVERS.md).
+
+> **Co spokojnie pominąć na początku:** [docs/DRIVERS.md](docs/DRIVERS.md) to szczegółowa instrukcja podłączenia MCUXpresso SDK i implementacji sterowników peryferiów — nie trzeba jej czytać od deski do deski, dopóki nie zaczynasz pracy z prawdziwą płytką. Nie ma tu też żadnego kodu SDK producenta (zgodnie z założeniem projektu).
+
+> **Wskazówka praktyczna:** Jeśli chcesz wprowadzić pierwszą małą zmianę, najbezpieczniej zacząć od przestawienia wartości domyślnej w [include/kitty/Params.hpp](include/kitty/Params.hpp) albo od zmiany parametru w menu/UART na symulatorze, a potem uruchomić build hosta i `ctest` (patrz [Budowanie, symulator i cross-kompilacja RT1062](#budowanie-symulator-i-cross-kompilacja-rt1062)). Pamiętaj, że VS Code należy otwierać bezpośrednio na katalogu `nxp_car_v2/`, a nie na katalogu głównym repozytorium.
+
+---
+
+## Najważniejsze możliwości
+
+- **Dwie niezależne kamery liniowe 128 px** — każda ma własny `LineTracker` (filtry, krawędzie, przejścia) i własny `PatternDetector`; `CameraFusion` wybiera kamerę prowadzącą (domyślnie poziomą) i zbiera zdarzenia wzorca z obu kamer.
+- **Adaptacyjne śledzenie toru** — jasność bieżącej klatki wyznacza próg krawędzi, długookresowa średnia EMA (`brightnessMeanAlpha`) służy do progu przejść, a pozycja i cała klatka są wygładzane filtrami EMA. Osobny offset montażowy dla każdej kamery (`lineOffset[slot]`).
+- **Detekcja wzorca korelacją Pearsona** — wygładzanie `[1, 5, 1] / 7`, normalizowana korelacja z 128-elementowym szablonem, minimalna liczba przejść, blokada startowa (`patternDetectTimeoutMs`) i wyzwalanie tylko na zboczu (jedno zdarzenie na pojawienie się wzorca).
+- **Pojedynczy silnik szczotkowy + serwo** — zamiast starego dyferencjału z dwoma silnikami i enkoderami: prostszy napęd bez sprzężenia zwrotnego, sterowanie serwem `-1..+1` i mocą silnika `-1..+1` przez mostek H (PWM 20 kHz).
+- **Płynne sterowanie jazdą** — zwalnianie w zakrętach proporcjonalnie do odchyłki toru (`cornerSpeedGain`, `minCornerFactor`), rampa gazu (`throttleRampPerSec`), tryb trimowania i wzmocnienia skrętu, brak jazdy „w ciemno” przy braku toru.
+- **Dwuetapowe zatrzymanie** — natychmiastowe przejście na wolne pełzanie po wzorcu (`slowdownMs`), potem dojazd do przeszkody (`stopDistanceMm`) albo twardy limit czasu (`creepTimeoutMs`). Działa również **bez czujnika ultradźwiękowego**.
+- **Menu pokładowe na OLED** — 21 pozycji w siatce 21×8 znaków, cztery przyciski (`PAGE`, `+`, `-`, `RUN`) z debouncingiem 150 ms; zmiany trafiają od razu do `Params`.
+- **Telemetria binarna 56 B** — mała, upakowana ramka wersji 2 na UART 921 600 bps (domyślnie co 20 ms) z danymi obu kamer, silnika, serwa, dystansu i etapu zatrzymania; jednotonowe komendy ASCII do strojenia na żywo i sterowania przejazdem.
+- **Kompletny sterownik OLED SSD1306** — sekwencja inicjalizacji, czcionka 5×7, bufor tekstu, bufor obrazu 1024 B i wysyłanie stron przez interfejs `II2c` (zaślepiona jest tylko fizyczna warstwa I2C).
+- **Hostowy symulator i testy** — `SimBoard` udaje całą płytkę, `nxp_car_sim` przejeżdża 6-sekundowy tor demonstracyjny, a `kitty_tests` (27 przypadków, 397 sprawdzeń) weryfikuje algorytmy, aplikację i logikę platformy bez sprzętu.
+- **Brak kodu producenta w repozytorium** — czyste C++20 z surowymi flagami ostrzeżeń; zaślepki RT1062 kompilują się kompilatorem `arm-none-eabi-g++`, a integracja SDK jest opisana krok po kroku w [docs/DRIVERS.md](docs/DRIVERS.md).
+
 - **Stara wersja MKV** — katalog główny repozytorium zawiera stary firmware dla MKV58, który nie został zmieniony; `nxp_car_v2/` to samodzielny projekt.
 
 ---
